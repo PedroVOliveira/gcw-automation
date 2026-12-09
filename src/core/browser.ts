@@ -8,16 +8,44 @@ export interface PersistentGameSession {
   readonly close: () => Promise<void>;
 }
 
+const BROWSER_CHANNELS: readonly (string | undefined)[] = [
+  "chrome",
+  "msedge",
+  undefined,
+];
+
+async function launchWithFallbackChannel(
+  userDataDir: string,
+): Promise<BrowserContext> {
+  const baseOptions = {
+    headless: false,
+    viewport: null,
+    args: [`--window-size=${VIEWPORT.width},${VIEWPORT.height}`],
+  };
+
+  let lastError: unknown = null;
+
+  for (const channel of BROWSER_CHANNELS) {
+    try {
+      const options = channel ? { ...baseOptions, channel } : baseOptions;
+      return await chromium.launchPersistentContext(userDataDir, options);
+    } catch (error: unknown) {
+      lastError = error;
+    }
+  }
+
+  const detail = lastError instanceof Error ? lastError.message : String(lastError);
+  throw new Error(
+    `Nenhum navegador compativel encontrado (Chrome, Edge ou Playwright Chromium). Instale o Google Chrome ou Microsoft Edge e tente novamente. Detalhe: ${detail}`,
+  );
+}
+
 export async function launchPersistentGameBrowser(
   userDataDir: string = PROJECT_PATHS.userDataDir,
 ): Promise<PersistentGameSession> {
   await fs.mkdir(userDataDir, { recursive: true });
 
-  const context = await chromium.launchPersistentContext(userDataDir, {
-    headless: false,
-    viewport: null,
-    args: [`--window-size=${VIEWPORT.width},${VIEWPORT.height}`],
-  });
+  const context = await launchWithFallbackChannel(userDataDir);
 
   const existingPage = context.pages()[0];
   const page = existingPage ?? (await context.newPage());

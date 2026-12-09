@@ -9,10 +9,14 @@ export const VIEWPORT = {
   height: 720,
 } as const;
 
+const BASE_DATA_DIR = process.env.GCW_DATA_DIR
+  ? path.resolve(process.env.GCW_DATA_DIR)
+  : process.cwd();
+
 export const PROJECT_PATHS = {
-  userDataDir: path.resolve(process.cwd(), "user-data-dir"),
-  recordingsDir: path.resolve(process.cwd(), "recordings"),
-  artifactsDir: path.resolve(process.cwd(), "artifacts"),
+  userDataDir: path.join(BASE_DATA_DIR, "user-data-dir"),
+  recordingsDir: path.join(BASE_DATA_DIR, "recordings"),
+  artifactsDir: path.join(BASE_DATA_DIR, "artifacts"),
 } as const;
 
 export const RECORDER_DEFAULTS = {

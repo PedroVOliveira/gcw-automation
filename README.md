@@ -11,7 +11,25 @@ pnpm install
 pnpm exec playwright install chromium
 ```
 
-## 0. Painel Visual de Controle & Diagnóstico (`pnpm ui`)
+## 0. App Desktop Portátil (Windows / macOS / Linux)
+
+Para rodar a janela desktop nativa localmente:
+
+```bash
+pnpm desktop
+```
+
+Para gerar o pacote portátil localmente (ou publicar automaticamente nas **GitHub Releases** dando push em uma tag `v*`, ex.: `git tag v0.1.0 && git push origin v0.1.0`):
+
+```bash
+pnpm dist:mac    # gera .dmg em release/
+pnpm dist:win    # gera .exe portátil em release/
+pnpm dist:linux  # gera .AppImage em release/
+```
+
+O app usa automaticamente **Google Chrome ou Microsoft Edge já instalados na máquina** em perfil isolado (sem tocar no perfil pessoal e sem precisar rodar `playwright install`).
+
+## 1. Painel Visual no Navegador (`pnpm ui`)
 
 Abre a tela pré-início com seleção de mapa, personagens, dificuldade, console ao vivo e galeria de diagnósticos (`artifacts/`):
 

@@ -1,0 +1,21 @@
+appId: com.gcw.automation
+productName: GCW Automation
+directories:
+  output: release
+files:
+  - dist/**/*
+  - package.json
+asarUnpack:
+  - "**/node_modules/playwright/**"
+  - "**/node_modules/playwright-core/**"
+win:
+  target:
+    - portable
+mac:
+  target:
+    - dmg
+  category: public.app-category.utilities
+linux:
+  target:
+    - AppImage
+  category: Utility

@@ -1,21 +1,37 @@
 {
   "name": "gcw-automation",
   "version": "0.1.0",
+  "description": "Automacao E2E extensivel para o Grand Chase Web com painel desktop e CLI",
   "private": true,
   "type": "module",
+  "main": "dist/desktop/main.js",
   "scripts": {
     "ui": "tsx src/ui/server.ts",
+    "desktop": "pnpm build && electron .",
     "record": "tsx src/cli/record.ts",
     "run-workflow": "tsx src/cli/run-workflow.ts",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').cpSync('src/ui/dashboard.html', 'dist/ui/dashboard.html')\"",
+    "dist:app": "pnpm build && electron-builder",
+    "dist:mac": "pnpm build && electron-builder --mac",
+    "dist:win": "pnpm build && electron-builder --win",
+    "dist:linux": "pnpm build && electron-builder --linux",
     "typecheck": "tsc --noEmit",
-    "check": "pnpm typecheck"
+    "check": "pnpm typecheck && pnpm build"
   },
   "dependencies": {
     "playwright": "^1.52.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "electron": "^35.2.0",
+    "electron-builder": "^26.0.12",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
   }
 }

@@ -60,7 +60,14 @@ function setMode(nextMode: ControllerMode): void {
   broadcast({ kind: "status", mode });
 }
 
+let consoleBridgeInstalled = false;
+
 function installConsoleBridge(): void {
+  if (consoleBridgeInstalled) {
+    return;
+  }
+  consoleBridgeInstalled = true;
+
   const originalLog = console.log.bind(console);
   const originalWarn = console.warn.bind(console);
   const originalError = console.error.bind(console);
@@ -320,15 +327,54 @@ async function handleRequest(
   sendJson(res, 404, { error: "Rota nao encontrada" });
 }
 
-installConsoleBridge();
+export interface RunningUiServer {
+  readonly url: string;
+  readonly port: number;
+  readonly close: () => Promise<void>;
+}
 
-const server = http.createServer((req, res) => {
-  void handleRequest(req, res).catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    sendJson(res, 500, { error: message });
+export async function startUiServer(
+  port: number = UI_PORT,
+): Promise<RunningUiServer> {
+  installConsoleBridge();
+
+  const server = http.createServer((req, res) => {
+    void handleRequest(req, res).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, 500, { error: message });
+    });
   });
-});
 
-server.listen(UI_PORT, UI_HOST, () => {
-  console.log(`Painel GCW Automation disponivel em: http://${UI_HOST}:${UI_PORT}`);
-});
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, UI_HOST, () => resolve());
+  });
+
+  const address = server.address();
+  const actualPort =
+    address !== null && typeof address === "object" ? address.port : port;
+  const url = `http://${UI_HOST}:${actualPort}`;
+
+  const close = async (): Promise<void> => {
+    aborted = true;
+    if (stopRecordingCallback) {
+      await stopRecordingCallback().catch(() => {});
+    }
+    for (const client of sseClients) {
+      client.end();
+    }
+    sseClients.clear();
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+    });
+  };
+
+  console.log(`Painel GCW Automation disponivel em: ${url}`);
+  return { url, port: actualPort, close };
+}
+
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : "";
+const currentFilePath = path.resolve(fileURLToPath(import.meta.url));
+if (invokedPath === currentFilePath) {
+  void startUiServer(UI_PORT);
+}
