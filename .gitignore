@@ -4,6 +4,8 @@ release/
 user-data-dir/
 recordings/
 artifacts/
+.scratch/
+user-settings.json
 .env
 .env.*
 .DS_Store
