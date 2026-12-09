@@ -5,14 +5,23 @@ import {
   DifficultyPreset,
   GAME_LOBBY_URL,
   MAINTENANCE_CONSTANTS,
+  ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY,
   VIEWPORT,
   WORKFLOW_SUPPORTS_MASTER,
   type WorkflowName,
 } from "../core/constants.js";
 import type { WorkflowExecutionContext } from "../core/domain.js";
-import type { MonsterSnapshot, PlayerSnapshot } from "../core/state-sensor.js";
+import type {
+  MonsterSnapshot,
+  PlayerSnapshot,
+  RoomSnapshot,
+} from "../core/state-sensor.js";
 
 const ROOM_WAIT_TIMEOUT_MS = 90_000;
+const SLOT_CLOSE_MAX_PASSES = 3;
+const SLOT_CLOSE_CONFIRM_TIMEOUT_MS = 1_200;
+const SLOT_CLOSE_POLL_INTERVAL_MS = 80;
+const SLOT_CLOSE_RETRY_DELAY_MS = 150;
 
 export async function clickLogicalPoint(
   page: Page,
@@ -366,6 +375,199 @@ function normalizeDifficultyForWorkflow(
   return difficulty;
 }
 
+export interface CloseRoomSlotsOptions {
+  readonly maxPasses?: number;
+  readonly confirmTimeoutMs?: number;
+  readonly pollIntervalMs?: number;
+  readonly retryDelayMs?: number;
+}
+
+export function getOpenEmptyRoomSlots(room: RoomSnapshot): number[] {
+  const closedSet = new Set(room.closed);
+  const occupiedSet = new Set(room.occupiedSlots);
+  if (occupiedSet.size === 0) {
+    occupiedSet.add(0);
+  }
+
+  const openSlots: number[] = [];
+  for (let slotIndex = 0; slotIndex < room.totalSlots; slotIndex += 1) {
+    if (!closedSet.has(slotIndex) && !occupiedSet.has(slotIndex)) {
+      openSlots.push(slotIndex);
+    }
+  }
+  return openSlots;
+}
+
+function hasExtraOpenSlots(room: RoomSnapshot): boolean {
+  const minOpenSlots = Math.max(1, room.occupiedSlots.length);
+  return room.max > minOpenSlots && getOpenEmptyRoomSlots(room).length > 0;
+}
+
+async function tryClickRoomSlotCloseDom(
+  page: Page,
+  totalSlots: number,
+  slotIndex: number,
+): Promise<boolean> {
+  const selectors = [
+    `div[data-name="user_slot_panel_${totalSlots}"] div[data-name="user_slot${slotIndex}"] div[data-name="open_mark"]`,
+    `div[data-name^="user_slot_panel_"] div[data-name="user_slot${slotIndex}"] div[data-name="open_mark"]`,
+  ];
+
+  for (const selector of selectors) {
+    const candidates = page.locator(selector);
+    const count = await candidates.count().catch(() => 0);
+    for (let i = 0; i < count; i += 1) {
+      const target = candidates.nth(i);
+      if (await target.isVisible().catch(() => false)) {
+        try {
+          await target.click({ timeout: 1_500 });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+async function waitForSlotClosure(
+  ctx: WorkflowExecutionContext,
+  slotIndex: number,
+  beforeMax: number,
+  confirmTimeoutMs: number,
+  pollIntervalMs: number,
+): Promise<boolean> {
+  return ctx.sensor.waitFor(
+    (snap) => {
+      const latest = snap.room;
+      if (!latest) {
+        return true;
+      }
+      return (
+        latest.closed.includes(slotIndex) ||
+        latest.occupiedSlots.includes(slotIndex) ||
+        latest.max < beforeMax
+      );
+    },
+    confirmTimeoutMs,
+    ctx.isAborted,
+    pollIntervalMs,
+  );
+}
+
+export async function closeExtraRoomSlots(
+  ctx: WorkflowExecutionContext,
+  label: string,
+  options: CloseRoomSlotsOptions = {},
+): Promise<boolean> {
+  const { page, sensor, isAborted } = ctx;
+  const maxPasses = options.maxPasses ?? SLOT_CLOSE_MAX_PASSES;
+  const confirmTimeoutMs =
+    options.confirmTimeoutMs ?? SLOT_CLOSE_CONFIRM_TIMEOUT_MS;
+  const pollIntervalMs = options.pollIntervalMs ?? SLOT_CLOSE_POLL_INTERVAL_MS;
+  const retryDelayMs = options.retryDelayMs ?? SLOT_CLOSE_RETRY_DELAY_MS;
+
+  const initialRoom = sensor.getSnapshot().room;
+  if (!initialRoom || isAborted() || !hasExtraOpenSlots(initialRoom)) {
+    return true;
+  }
+
+  console.log(
+    `[${label}] Fechando slots extras da sala (${initialRoom.totalSlots} slots)...`,
+  );
+
+  for (let pass = 1; pass <= maxPasses; pass += 1) {
+    const passRoom = sensor.getSnapshot().room;
+    if (!passRoom || isAborted() || !hasExtraOpenSlots(passRoom)) {
+      return true;
+    }
+
+    const targetSlots = getOpenEmptyRoomSlots(passRoom);
+    for (const slotIndex of targetSlots) {
+      const currentRoom = sensor.getSnapshot().room;
+      if (!currentRoom || isAborted() || !hasExtraOpenSlots(currentRoom)) {
+        return true;
+      }
+      if (
+        currentRoom.closed.includes(slotIndex) ||
+        currentRoom.occupiedSlots.includes(slotIndex)
+      ) {
+        continue;
+      }
+
+      const beforeMax = currentRoom.max;
+      const clickedDom = await tryClickRoomSlotCloseDom(
+        page,
+        currentRoom.totalSlots,
+        slotIndex,
+      );
+
+      let confirmed = false;
+      if (clickedDom) {
+        confirmed = await waitForSlotClosure(
+          ctx,
+          slotIndex,
+          beforeMax,
+          confirmTimeoutMs,
+          pollIntervalMs,
+        );
+      }
+
+      const shouldTryCoordinateFallback =
+        !confirmed && (!clickedDom || pass === maxPasses);
+
+      if (shouldTryCoordinateFallback && !isAborted()) {
+        const latestRoom = sensor.getSnapshot().room;
+        if (
+          latestRoom &&
+          !latestRoom.closed.includes(slotIndex) &&
+          !latestRoom.occupiedSlots.includes(slotIndex)
+        ) {
+          const fallbackPoint =
+            ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY[latestRoom.totalSlots]?.[
+              slotIndex
+            ];
+          if (fallbackPoint) {
+            await clickLogicalPoint(
+              page,
+              fallbackPoint.x,
+              fallbackPoint.y,
+            ).catch(() => {});
+            await waitForSlotClosure(
+              ctx,
+              slotIndex,
+              latestRoom.max,
+              confirmTimeoutMs,
+              pollIntervalMs,
+            );
+          }
+        }
+      }
+    }
+
+    const afterPassRoom = sensor.getSnapshot().room;
+    if (!afterPassRoom || isAborted() || !hasExtraOpenSlots(afterPassRoom)) {
+      return true;
+    }
+
+    if (pass < maxPasses && retryDelayMs > 0) {
+      await page.waitForTimeout(retryDelayMs);
+    }
+  }
+
+  const finalRoom = sensor.getSnapshot().room;
+  if (finalRoom && hasExtraOpenSlots(finalRoom) && !isAborted()) {
+    console.warn(
+      `[${label}] Aviso: ainda restam slots abertos na sala (max=${finalRoom.max}, fechados=[${finalRoom.closed.join(",")}]). Iniciando partida mesmo assim.`,
+    );
+    return false;
+  }
+
+  return true;
+}
+
 export async function configureRoomBeforeStart(
   ctx: WorkflowExecutionContext,
   label: string,
@@ -380,16 +582,7 @@ export async function configureRoomBeforeStart(
     return;
   }
 
-  if (room.max > 1) {
-    console.log(`[${label}] Fechando slots extras da sala...`);
-    for (const point of BERKAS_CONSTANTS.roomSlotClosePoints) {
-      if (isAborted() || (sensor.getSnapshot().room?.max ?? 1) <= 1) {
-        break;
-      }
-      await clickLogicalPoint(page, point.x, point.y).catch(() => {});
-      await page.waitForTimeout(350);
-    }
-  }
+  await closeExtraRoomSlots(ctx, label);
 
   if (difficulty === DifficultyPreset.AutoMaster) {
     await selectProgressiveDifficulty(ctx, label, PROGRESSION_DESC_TO_MASTER);

@@ -6,7 +6,10 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
-import { BERKAS_CONSTANTS } from "../src/core/constants.js";
+import {
+  BERKAS_CONSTANTS,
+  ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY,
+} from "../src/core/constants.js";
 import { updateUserSettings } from "../src/core/user-settings.js";
 import { createUiApp, type UiApp } from "../src/ui/server.js";
 import { clickLogicalPoint } from "../src/workflows/dungeon-base.js";
@@ -473,7 +476,8 @@ describe("Coordinate accuracy under 16:9 zoom (clickLogicalPoint)", () => {
   it("hits calibrated 1280x720 targets accurately at 0.85x, 1.0x, and 1.25x zoom", async () => {
     const targets = [
       { id: "char-switch", ...BERKAS_CONSTANTS.roomCharSwitchPoint },
-      { id: "slot-close", ...BERKAS_CONSTANTS.roomSlotClosePoints[0] },
+      { id: "slot-close-4", ...ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY[4][1] },
+      { id: "slot-close-6", ...ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY[6][1] },
       { id: "diff-normal", ...BERKAS_CONSTANTS.difficultyButtons.normal },
       { id: "diff-master", ...BERKAS_CONSTANTS.difficultyButtons.master },
       { id: "center-canvas", x: 640, y: 360 },
