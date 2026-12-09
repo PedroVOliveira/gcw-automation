@@ -11,8 +11,18 @@ import {
   StopConditionKind,
   WorkflowName,
 } from "../core/constants.js";
-import type { ExecutionPlanItem } from "../core/domain.js";
+import {
+  keybindingsFromPreset,
+  type ExecutionPlanItem,
+  type Keybindings,
+} from "../core/domain.js";
 import { StateSensor } from "../core/state-sensor.js";
+import {
+  DEFAULT_USER_SETTINGS,
+  loadUserSettings,
+  updateUserSettings,
+  UserSettingsValidationError,
+} from "../core/user-settings.js";
 import {
   runExecutionPlanItem,
   type RunnerProgressEvent,
@@ -35,7 +45,8 @@ export interface UiAutomationRequest {
   readonly stopOnFailure: boolean;
   readonly recordTelemetry?: boolean;
   readonly difficulty: DifficultyPreset;
-  readonly keymap: KeymapPreset;
+  readonly keymap?: KeymapPreset;
+  readonly keybindings: Keybindings;
 }
 
 export interface RecordRequestBody {
@@ -44,6 +55,7 @@ export interface RecordRequestBody {
 }
 
 export interface UiServerOptions {
+  readonly dataDir?: string;
   readonly isPackaged?: boolean;
   readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
   readonly runAutomation?: (request: UiAutomationRequest) => Promise<void>;
@@ -59,7 +71,8 @@ interface StartRequestBody {
   readonly stopOnFailure: boolean;
   readonly recordTelemetry?: boolean;
   readonly difficulty: DifficultyPreset;
-  readonly keymap: KeymapPreset;
+  readonly keymap?: KeymapPreset;
+  readonly keybindings?: Keybindings;
 }
 
 function resolveSelectedCharacterId(body: StartRequestBody): string | null {
@@ -74,11 +87,31 @@ function resolveIsDevMode(options?: UiServerOptions): boolean {
   return !isPackaged;
 }
 
+async function resolveRunKeybindings(
+  body: StartRequestBody,
+  dataDir?: string,
+): Promise<Keybindings> {
+  if (body.keybindings) {
+    return body.keybindings;
+  }
+  if (body.keymap) {
+    return keybindingsFromPreset(body.keymap);
+  }
+  const settings = await loadUserSettings(dataDir);
+  return settings.keybindings;
+}
+
 export interface UiApp {
   readonly handleRequest: (
     req: IncomingMessage,
     res: ServerResponse,
   ) => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
+export interface UiServerInstance {
+  readonly server: http.Server;
+  readonly request: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -225,7 +258,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           session.page,
           sensor,
           item,
-          request.keymap,
+          request.keybindings,
           () => aborted,
           {
             disablePerRunTracing: !isDevMode || Boolean(autoRecorder),
@@ -317,6 +350,38 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/settings") {
+      const settings = await loadUserSettings(options.dataDir);
+      sendJson(res, 200, {
+        settings,
+        defaults: DEFAULT_USER_SETTINGS,
+        isDevMode,
+      });
+      return;
+    }
+
+    if (req.method === "PUT" && url.pathname === "/api/settings") {
+      let body: unknown;
+      try {
+        body = await readJsonBody<unknown>(req);
+      } catch {
+        sendJson(res, 400, { error: "JSON invalido no corpo da requisicao." });
+        return;
+      }
+
+      try {
+        const settings = await updateUserSettings(body, options.dataDir);
+        sendJson(res, 200, { settings });
+      } catch (error: unknown) {
+        if (error instanceof UserSettingsValidationError) {
+          sendJson(res, 400, { error: error.message });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/config") {
       sendJson(res, 200, { isDevMode });
       return;
@@ -370,6 +435,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         sendJson(res, 400, { error: "Selecione um Character valido." });
         return;
       }
+      const keybindings = await resolveRunKeybindings(body, options.dataDir);
       const request: UiAutomationRequest = {
         workflow: body.workflow,
         characterId,
@@ -381,7 +447,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           ? { recordTelemetry: body.recordTelemetry }
           : {}),
         difficulty: body.difficulty,
-        keymap: body.keymap,
+        ...(body.keymap !== undefined ? { keymap: body.keymap } : {}),
+        keybindings,
       };
       const runner =
         options.runAutomation ??
@@ -438,19 +505,43 @@ export interface RunningUiServer {
   readonly close: () => Promise<void>;
 }
 
+export function createUiServer(options: UiServerOptions = {}): UiServerInstance {
+  const app = createUiApp(options);
+
+  const request = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> => {
+    try {
+      await app.handleRequest(req, res);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, 500, { error: message });
+    }
+  };
+
+  const server = http.createServer((req, res) => {
+    void request(req, res);
+  });
+
+  const close = async (): Promise<void> => {
+    await app.close();
+    if (server.listening) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
+  };
+
+  return { server, request, close };
+}
+
 export async function startUiServer(
   port: number = UI_PORT,
   options: UiServerOptions = {},
 ): Promise<RunningUiServer> {
   installConsoleBridge();
-  const app = createUiApp(options);
-
-  const server = http.createServer((req, res) => {
-    void app.handleRequest(req, res).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      sendJson(res, 500, { error: message });
-    });
-  });
+  const { server, close } = createUiServer(options);
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -461,13 +552,6 @@ export async function startUiServer(
   const actualPort =
     address !== null && typeof address === "object" ? address.port : port;
   const url = `http://${UI_HOST}:${actualPort}`;
-
-  const close = async (): Promise<void> => {
-    await app.close();
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
-  };
 
   console.log(`Painel GCW Automation disponivel em: ${url}`);
   return { url, port: actualPort, close };

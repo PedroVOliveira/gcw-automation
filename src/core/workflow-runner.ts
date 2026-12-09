@@ -13,6 +13,7 @@ import {
 } from "./constants.js";
 import type {
   ExecutionPlanItem,
+  Keybindings,
   RunSummary,
   SingleRunResult,
   Workflow,
@@ -68,12 +69,12 @@ export async function runExecutionPlanItem(
   page: Page,
   sensor: StateSensor,
   item: ExecutionPlanItem,
-  keymapPreset: KeymapPreset,
+  keymapOrBindings: KeymapPreset | Keybindings,
   isAborted: () => boolean,
   callbacks?: RunnerCallbacks,
 ): Promise<RunSummary> {
   const startedAt = Date.now();
-  const character = resolveCharacter(item.characterId, keymapPreset);
+  const character = resolveCharacter(item.characterId, keymapOrBindings);
   const workflow = callbacks?.workflowOverride ?? resolveWorkflow(item.workflow);
 
   const ctx: WorkflowExecutionContext = {
@@ -84,8 +85,13 @@ export async function runExecutionPlanItem(
     isAborted,
   };
 
+  const keymapLabel =
+    typeof keymapOrBindings === "string"
+      ? keymapOrBindings
+      : `${keymapOrBindings.left}/${keymapOrBindings.right}/${keymapOrBindings.up}/${keymapOrBindings.down}`;
+
   console.log(
-    `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapPreset}) ===`,
+    `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapLabel}) ===`,
   );
   await workflow.prepareRoom(ctx);
 

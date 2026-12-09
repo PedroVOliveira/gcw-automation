@@ -218,6 +218,86 @@
         accent-color: var(--accent);
         cursor: pointer;
       }
+      .keybindings-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 12px 0 6px;
+      }
+      .btn-link {
+        background: transparent;
+        border: none;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 2px 4px;
+      }
+      .btn-link:hover {
+        text-decoration: underline;
+      }
+      .keybindings-box {
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .keybind-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .keybind-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .keybind-label {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .keybind-btn {
+        min-width: 78px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: center;
+        transition: 0.15s;
+      }
+      .keybind-btn:hover {
+        border-color: var(--accent);
+      }
+      .keybind-btn.capturing {
+        border-color: var(--accent);
+        background: rgba(245, 158, 11, 0.18);
+        color: var(--accent);
+      }
+      .keybind-btn.dimmed {
+        opacity: 0.45;
+      }
+      .potion-rows {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+      }
+      .potion-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
       [hidden] {
         display: none !important;
       }
@@ -260,25 +340,57 @@
             </div>
           </div>
 
-          <div class="row">
-            <div>
-              <label class="field-label">Dificuldade</label>
-              <select id="difficultySelect">
-                <option value="auto-master">Progressão automática → Master</option>
-                <option value="auto-heroic">Progressão automática → Heroico</option>
-                <option value="normal">Normal</option>
-                <option value="hard">Hard (Difícil)</option>
-                <option value="very-hard">Very Hard (Muito Difícil)</option>
-                <option value="heroic" selected>Heroico (Champion)</option>
-                <option value="master">Master</option>
-              </select>
+          <label class="field-label">Dificuldade</label>
+          <select id="difficultySelect">
+            <option value="auto-master">Progressão automática → Master</option>
+            <option value="auto-heroic">Progressão automática → Heroico</option>
+            <option value="normal">Normal</option>
+            <option value="hard">Hard (Difícil)</option>
+            <option value="very-hard">Very Hard (Muito Difícil)</option>
+            <option value="heroic" selected>Heroico (Champion)</option>
+            <option value="master">Master</option>
+          </select>
+
+          <div class="keybindings-header">
+            <label class="field-label" style="margin: 0">Teclas (Keybindings)</label>
+            <button id="resetKeybindingsBtn" type="button" class="btn-link">
+              Restaurar padrão
+            </button>
+          </div>
+          <div class="keybindings-box">
+            <div class="keybind-grid">
+              <div class="keybind-item">
+                <span class="keybind-label">Esquerda</span>
+                <button type="button" class="keybind-btn" data-keybind="left">←</button>
+              </div>
+              <div class="keybind-item">
+                <span class="keybind-label">Direita</span>
+                <button type="button" class="keybind-btn" data-keybind="right">→</button>
+              </div>
+              <div class="keybind-item">
+                <span class="keybind-label">Cima</span>
+                <button type="button" class="keybind-btn" data-keybind="up">↑</button>
+              </div>
+              <div class="keybind-item">
+                <span class="keybind-label">Baixo</span>
+                <button type="button" class="keybind-btn" data-keybind="down">↓</button>
+              </div>
             </div>
-            <div>
-              <label class="field-label">Teclas de movimento</label>
-              <select id="keymapSelect">
-                <option value="custom-pl">Custom (L / ' / P / ;)</option>
-                <option value="arrows">Setas padrão</option>
-              </select>
+            <div class="potion-rows">
+              <div class="potion-row">
+                <label class="toggle-row">
+                  <input id="hpEnabledCheckbox" type="checkbox" checked />
+                  <span>Poção HP</span>
+                </label>
+                <button type="button" class="keybind-btn" data-keybind="hpKey">Q</button>
+              </div>
+              <div class="potion-row">
+                <label class="toggle-row">
+                  <input id="mpEnabledCheckbox" type="checkbox" checked />
+                  <span>Poção MP</span>
+                </label>
+                <button type="button" class="keybind-btn" data-keybind="mpKey">W</button>
+              </div>
             </div>
           </div>
 
@@ -354,6 +466,19 @@
         calnat: true,
       };
       let selectedChar = "lass";
+      let defaultKeybindings = {
+        left: "ArrowLeft",
+        right: "ArrowRight",
+        up: "ArrowUp",
+        down: "ArrowDown",
+        hpKey: "KeyQ",
+        hpEnabled: true,
+        mpKey: "KeyW",
+        mpEnabled: true,
+      };
+      let currentKeybindings = { ...defaultKeybindings };
+      let capturingField = null;
+      let settingsLoaded = false;
       let isDevMode = false;
 
       const workflowSelect = document.getElementById("workflowSelect");
@@ -364,6 +489,10 @@
       const infiniteCheckbox = document.getElementById("infiniteCheckbox");
       const stopOnFailureCheckbox = document.getElementById("stopOnFailureCheckbox");
       const recordTelemetryCheckbox = document.getElementById("recordTelemetryCheckbox");
+      const hpEnabledCheckbox = document.getElementById("hpEnabledCheckbox");
+      const mpEnabledCheckbox = document.getElementById("mpEnabledCheckbox");
+      const resetKeybindingsBtn = document.getElementById("resetKeybindingsBtn");
+      const keybindButtons = Array.from(document.querySelectorAll(".keybind-btn"));
       const startBtn = document.getElementById("startBtn");
       const stopBtn = document.getElementById("stopBtn");
       const recordBtn = document.getElementById("recordBtn");
@@ -393,6 +522,7 @@
             }
             selectedChar = id;
             renderChips();
+            void saveSettings();
           };
           charChipsEl.appendChild(el);
         }
@@ -478,12 +608,211 @@
         }
       }
 
+      function formatKeyCode(code) {
+        const labels = {
+          ArrowLeft: "←",
+          ArrowRight: "→",
+          ArrowUp: "↑",
+          ArrowDown: "↓",
+          Space: "Espaço",
+          Quote: "'",
+          Semicolon: ";",
+          Comma: ",",
+          Period: ".",
+          Slash: "/",
+          Minus: "-",
+          Equal: "=",
+          BracketLeft: "[",
+          BracketRight: "]",
+        };
+        if (labels[code]) {
+          return labels[code];
+        }
+        if (/^Key[A-Z]$/.test(code)) {
+          return code.slice(3);
+        }
+        if (/^Digit[0-9]$/.test(code)) {
+          return code.slice(5);
+        }
+        if (/^Numpad[0-9]$/.test(code)) {
+          return `Num ${code.slice(6)}`;
+        }
+        return code;
+      }
+
+      function renderKeybindings() {
+        hpEnabledCheckbox.checked = Boolean(currentKeybindings.hpEnabled);
+        mpEnabledCheckbox.checked = Boolean(currentKeybindings.mpEnabled);
+        for (const btn of keybindButtons) {
+          const field = btn.dataset.keybind;
+          if (!field) continue;
+          const isCapturing = capturingField === field;
+          const isDimmed =
+            (field === "hpKey" && !currentKeybindings.hpEnabled) ||
+            (field === "mpKey" && !currentKeybindings.mpEnabled);
+          btn.classList.toggle("capturing", isCapturing);
+          btn.classList.toggle("dimmed", isDimmed && !isCapturing);
+          btn.textContent = isCapturing
+            ? "Tecla..."
+            : formatKeyCode(currentKeybindings[field]);
+          btn.title = currentKeybindings[field];
+        }
+      }
+
+      async function saveSettings() {
+        if (!settingsLoaded) {
+          return;
+        }
+        const payload = {
+          keybindings: { ...currentKeybindings },
+          workflow: workflowSelect.value,
+          characterId: selectedChar,
+          difficulty: difficultySelect.value,
+          maxRuns: Math.max(1, Number.parseInt(maxRunsInput.value, 10) || 1),
+          retries: Math.max(0, Number.parseInt(retriesInput.value, 10) || 0),
+          infinite: infiniteCheckbox.checked,
+          stopOnFailure: stopOnFailureCheckbox.checked,
+        };
+        try {
+          const res = await fetch("/api/settings", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({ error: "Falha ao salvar configurações" }));
+            appendLog("error", err.error || "Falha ao salvar configurações");
+          }
+        } catch {
+          appendLog("error", "Erro de conexão ao salvar configurações.");
+        }
+      }
+
+      async function loadSettings() {
+        try {
+          const res = await fetch("/api/settings");
+          if (!res.ok) {
+            return;
+          }
+          const data = await res.json();
+          if (data.defaults && data.defaults.keybindings) {
+            defaultKeybindings = { ...data.defaults.keybindings };
+          }
+          const s = data.settings;
+          if (s) {
+            if (s.keybindings) {
+              currentKeybindings = { ...defaultKeybindings, ...s.keybindings };
+            }
+            if (s.workflow) {
+              workflowSelect.value = s.workflow;
+            }
+            if (s.characterId && ALL_CHARS.includes(s.characterId)) {
+              selectedChar = s.characterId;
+            }
+            syncDifficultyOptions();
+            if (s.difficulty) {
+              difficultySelect.value = s.difficulty;
+              syncDifficultyOptions();
+            }
+            if (typeof s.maxRuns === "number") {
+              maxRunsInput.value = String(s.maxRuns);
+            }
+            if (typeof s.retries === "number") {
+              retriesInput.value = String(s.retries);
+            }
+            infiniteCheckbox.checked = Boolean(s.infinite);
+            maxRunsInput.disabled = infiniteCheckbox.checked;
+            stopOnFailureCheckbox.checked = Boolean(s.stopOnFailure);
+            retriesInput.disabled = stopOnFailureCheckbox.checked;
+          }
+        } catch {
+          appendLog("warn", "Não foi possível carregar UserSettings; usando padrão.");
+        } finally {
+          settingsLoaded = true;
+          renderChips();
+          renderKeybindings();
+        }
+      }
+
+      for (const btn of keybindButtons) {
+        btn.onclick = (event) => {
+          event.stopPropagation();
+          const field = btn.dataset.keybind;
+          if (!field) return;
+          capturingField = capturingField === field ? null : field;
+          renderKeybindings();
+        };
+      }
+
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          if (!capturingField) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.code === "Escape") {
+            capturingField = null;
+            renderKeybindings();
+            return;
+          }
+          if (event.code) {
+            currentKeybindings[capturingField] = event.code;
+            capturingField = null;
+            renderKeybindings();
+            void saveSettings();
+          }
+        },
+        true,
+      );
+
+      document.addEventListener("click", () => {
+        if (capturingField) {
+          capturingField = null;
+          renderKeybindings();
+        }
+      });
+
+      hpEnabledCheckbox.onchange = () => {
+        currentKeybindings.hpEnabled = hpEnabledCheckbox.checked;
+        renderKeybindings();
+        void saveSettings();
+      };
+
+      mpEnabledCheckbox.onchange = () => {
+        currentKeybindings.mpEnabled = mpEnabledCheckbox.checked;
+        renderKeybindings();
+        void saveSettings();
+      };
+
+      resetKeybindingsBtn.onclick = () => {
+        capturingField = null;
+        currentKeybindings = { ...defaultKeybindings };
+        renderKeybindings();
+        void saveSettings();
+      };
+
       infiniteCheckbox.onchange = () => {
         maxRunsInput.disabled = infiniteCheckbox.checked;
+        void saveSettings();
       };
 
       stopOnFailureCheckbox.onchange = () => {
         retriesInput.disabled = stopOnFailureCheckbox.checked;
+        void saveSettings();
+      };
+
+      maxRunsInput.onchange = () => {
+        void saveSettings();
+      };
+
+      retriesInput.onchange = () => {
+        void saveSettings();
+      };
+
+      difficultySelect.onchange = () => {
+        void saveSettings();
       };
 
       startBtn.onclick = async () => {
@@ -496,7 +825,7 @@
           stopOnFailure: stopOnFailureCheckbox.checked,
           recordTelemetry: isDevMode && recordTelemetryCheckbox.checked,
           difficulty: document.getElementById("difficultySelect").value,
-          keymap: document.getElementById("keymapSelect").value,
+          keybindings: { ...currentKeybindings },
         };
         const res = await fetch("/api/start", {
           method: "POST",
@@ -574,11 +903,16 @@
         }
       }
 
-      workflowSelect.onchange = syncDifficultyOptions;
+      workflowSelect.onchange = () => {
+        syncDifficultyOptions();
+        void saveSettings();
+      };
 
       renderChips();
+      renderKeybindings();
       syncDifficultyOptions();
       void loadConfig();
+      void loadSettings();
     </script>
   </body>
 </html>

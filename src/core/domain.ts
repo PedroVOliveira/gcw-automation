@@ -30,6 +30,47 @@ export const MOVEMENT_KEYMAPS: Record<KeymapPreset, MovementKeymap> = {
   },
 };
 
+export interface Keybindings extends MovementKeymap {
+  readonly hpKey: string;
+  readonly hpEnabled: boolean;
+  readonly mpKey: string;
+  readonly mpEnabled: boolean;
+}
+
+export const DEFAULT_KEYBINDINGS: Keybindings = {
+  left: "ArrowLeft",
+  right: "ArrowRight",
+  up: "ArrowUp",
+  down: "ArrowDown",
+  hpKey: "KeyQ",
+  hpEnabled: true,
+  mpKey: "KeyW",
+  mpEnabled: true,
+};
+
+export function keybindingsFromPreset(preset: KeymapPreset): Keybindings {
+  const movement = MOVEMENT_KEYMAPS[preset];
+  return {
+    ...DEFAULT_KEYBINDINGS,
+    left: movement.left,
+    right: movement.right,
+    up: movement.up,
+    down: movement.down,
+  };
+}
+
+export interface UserSettings {
+  readonly keybindings: Keybindings;
+  readonly workflow: WorkflowName;
+  readonly characterId: string;
+  readonly difficulty: DifficultyPreset;
+  readonly maxRuns: number;
+  readonly retries: number;
+  readonly infinite: boolean;
+  readonly stopOnFailure: boolean;
+  readonly tutorialSeen: boolean;
+}
+
 export interface SkillBinding {
   readonly id: string;
   readonly key: string;
