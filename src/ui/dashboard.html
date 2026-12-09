@@ -356,6 +356,29 @@
           inset 0 1px 0 rgba(255, 240, 185, 0.26),
           0 0 8px rgba(248, 211, 84, 0.2);
       }
+      .stage-automation-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(52, 211, 153, 0.48);
+        background: rgba(52, 211, 153, 0.14);
+        color: #a7f3d0;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.35px;
+        text-transform: none;
+        pointer-events: none;
+        user-select: none;
+      }
+      .stage-automation-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--ok);
+        box-shadow: 0 0 8px var(--ok);
+      }
       .stage-slot {
         position: relative;
         width: 100%;
@@ -371,6 +394,13 @@
         display: flex;
         align-items: center;
         justify-content: center;
+        transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      }
+      .stage-slot.automation-active {
+        border-color: rgba(52, 211, 153, 0.55);
+        box-shadow:
+          inset 0 2px 12px rgba(0, 0, 0, 0.72),
+          0 0 0 1px rgba(52, 211, 153, 0.2);
       }
       @media (max-width: 960px) {
         .stage-slot {
@@ -1316,6 +1346,16 @@
                 <span id="statusDot" class="dot"></span>
                 <span id="statusText">Ocioso</span>
               </div>
+              <span
+                id="stageAutomationBadge"
+                class="stage-automation-badge"
+                role="status"
+                aria-live="polite"
+                hidden
+              >
+                <span class="stage-automation-dot" aria-hidden="true"></span>
+                <span>Automação ativa</span>
+              </span>
               <div class="telemetry-metrics">
                 <div class="telemetry-pill">
                   <span class="telemetry-k">Execução Atual</span>
@@ -1554,6 +1594,7 @@
       const headerPauseBtn = document.getElementById("headerPauseBtn");
       let sidebarCollapsed = false;
       const gameStageSlot = document.getElementById("gameStageSlot");
+      const stageAutomationBadge = document.getElementById("stageAutomationBadge");
       const gameStageWebFallback = document.getElementById("gameStageWebFallback");
       const gameStageElectronBackdrop = document.getElementById(
         "gameStageElectronBackdrop",
@@ -2073,6 +2114,15 @@
           recording: "Gravando RunRecording",
         };
         statusText.textContent = statusLabels[mode] || "Ocioso";
+
+        const workflowActive =
+          mode === "running" || mode === "pausing" || mode === "stopping";
+        if (stageAutomationBadge) {
+          stageAutomationBadge.hidden = !workflowActive;
+        }
+        if (gameStageSlot) {
+          gameStageSlot.classList.toggle("automation-active", workflowActive);
+        }
 
         if (mode === "idle") {
           appliedConfigJson = null;
