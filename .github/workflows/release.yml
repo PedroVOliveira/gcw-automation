@@ -15,6 +15,11 @@ on:
           - windows
           - macos
           - linux
+      release_tag:
+        description: "Tag da Release para publicar (ex: v0.1.0). Deixe vazio para gerar apenas Artifacts."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -90,7 +95,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
     needs: build
     runs-on: ubuntu-latest
 
@@ -104,5 +109,6 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist-artifacts/*
+          tag_name: ${{ github.event.inputs.release_tag || github.ref_name }}
+          files: dist-artifacts/**/*
           generate_release_notes: true
