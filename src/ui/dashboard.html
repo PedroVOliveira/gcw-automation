@@ -56,6 +56,9 @@
         background: var(--muted);
       }
       .dot.running { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+      .dot.pausing { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+      .dot.paused { background: var(--info); box-shadow: 0 0 8px var(--info); }
+      .dot.stopping { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
       .dot.recording { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
       .grid {
         display: grid;
@@ -142,6 +145,7 @@
       button.primary:hover { background: var(--accent-hover); }
       button.secondary { background: #21262d; color: var(--text); border: 1px solid var(--border); }
       button.danger { background: var(--danger); color: #fff; }
+      button.danger.force-stop { background: #b91c1c; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35); }
       button:disabled { opacity: 0.45; cursor: not-allowed; }
       .stats {
         display: grid;
@@ -411,6 +415,7 @@
 
           <div class="actions">
             <button id="startBtn" class="btn primary">Iniciar Automação</button>
+            <button id="pauseBtn" class="btn secondary" disabled>Pausar</button>
             <button id="stopBtn" class="btn danger" disabled>Parar</button>
           </div>
           <div id="recordActionsRow" class="actions" data-dev-only="true" hidden>
@@ -480,6 +485,7 @@
       let capturingField = null;
       let settingsLoaded = false;
       let isDevMode = false;
+      let currentMode = "idle";
 
       const workflowSelect = document.getElementById("workflowSelect");
       const difficultySelect = document.getElementById("difficultySelect");
@@ -494,6 +500,7 @@
       const resetKeybindingsBtn = document.getElementById("resetKeybindingsBtn");
       const keybindButtons = Array.from(document.querySelectorAll(".keybind-btn"));
       const startBtn = document.getElementById("startBtn");
+      const pauseBtn = document.getElementById("pauseBtn");
       const stopBtn = document.getElementById("stopBtn");
       const recordBtn = document.getElementById("recordBtn");
       const statusDot = document.getElementById("statusDot");
@@ -540,17 +547,40 @@
       }
 
       function setModeUi(mode) {
+        currentMode = mode;
         const busy = mode !== "idle";
         startBtn.disabled = busy;
         recordBtn.disabled = busy;
         stopBtn.disabled = !busy;
+
+        if (mode === "paused") {
+          pauseBtn.disabled = false;
+          pauseBtn.textContent = "Retomar";
+        } else if (mode === "running") {
+          pauseBtn.disabled = false;
+          pauseBtn.textContent = "Pausar";
+        } else if (mode === "pausing") {
+          pauseBtn.disabled = true;
+          pauseBtn.textContent = "Pausando...";
+        } else {
+          pauseBtn.disabled = true;
+          pauseBtn.textContent = "Pausar";
+        }
+
+        const isStopping = mode === "stopping";
+        stopBtn.textContent = isStopping ? "Forçar parada agora" : "Parar";
+        stopBtn.classList.toggle("force-stop", isStopping);
+
         statusDot.className = "dot" + (busy ? ` ${mode}` : "");
-        statusText.textContent =
-          mode === "running"
-            ? "Executando"
-            : mode === "recording"
-              ? "Gravando RunRecording"
-              : "Ocioso";
+        const statusLabels = {
+          idle: "Ocioso",
+          running: "Executando",
+          pausing: "Pausando após esta run...",
+          paused: "Pausado",
+          stopping: "Parando após esta run...",
+          recording: "Gravando RunRecording",
+        };
+        statusText.textContent = statusLabels[mode] || "Ocioso";
       }
 
       function applyDevMode(devMode) {
@@ -854,8 +884,18 @@
         }
       };
 
+      pauseBtn.onclick = async () => {
+        const endpoint = currentMode === "paused" ? "/api/resume" : "/api/pause";
+        const res = await fetch(endpoint, { method: "POST" });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: "Falha ao pausar/retomar" }));
+          appendLog("error", err.error || "Falha ao pausar/retomar");
+        }
+      };
+
       stopBtn.onclick = async () => {
-        await fetch("/api/stop", { method: "POST" });
+        const endpoint = currentMode === "stopping" ? "/api/force-stop" : "/api/stop";
+        await fetch(endpoint, { method: "POST" });
       };
 
       const evtSource = new EventSource("/api/events");

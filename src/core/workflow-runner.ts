@@ -40,11 +40,15 @@ async function dumpFailureArtifacts(
   return dir;
 }
 
+export type RunBoundaryAction = "continue" | "stop";
+
 export interface RunnerCallbacks {
   readonly onEvent?: (event: RunnerProgressEvent) => void;
   readonly disablePerRunTracing?: boolean;
   readonly disableFailureArtifacts?: boolean;
   readonly workflowOverride?: Workflow;
+  readonly shouldStopAfterRun?: () => boolean;
+  readonly onRunBoundary?: () => Promise<RunBoundaryAction>;
 }
 
 function isPackagedMode(): boolean {
@@ -188,6 +192,18 @@ export async function runExecutionPlanItem(
         failures,
         durationMs: result.durationMs,
       });
+      if (completedRuns >= targetRuns || isAborted()) {
+        break;
+      }
+      if (callbacks?.shouldStopAfterRun?.()) {
+        break;
+      }
+      if (callbacks?.onRunBoundary) {
+        const boundaryAction = await callbacks.onRunBoundary();
+        if (boundaryAction === "stop" || isAborted()) {
+          break;
+        }
+      }
       continue;
     }
 
@@ -248,6 +264,17 @@ export async function runExecutionPlanItem(
         `Limite de ${item.maxRetries} retries consecutivos atingido. Encerrando item.`,
       );
       break;
+    }
+
+    if (isAborted() || callbacks?.shouldStopAfterRun?.()) {
+      break;
+    }
+
+    if (callbacks?.onRunBoundary) {
+      const boundaryAction = await callbacks.onRunBoundary();
+      if (boundaryAction === "stop" || isAborted()) {
+        break;
+      }
     }
 
     console.log(

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { BrowserContext, Page } from "playwright";
 import { launchPersistentGameBrowser } from "../core/browser.js";
 import {
   DifficultyPreset,
@@ -15,6 +16,7 @@ import {
   keybindingsFromPreset,
   type ExecutionPlanItem,
   type Keybindings,
+  type Workflow,
 } from "../core/domain.js";
 import { StateSensor } from "../core/state-sensor.js";
 import {
@@ -25,6 +27,7 @@ import {
 } from "../core/user-settings.js";
 import {
   runExecutionPlanItem,
+  type RunBoundaryAction,
   type RunnerProgressEvent,
 } from "../core/workflow-runner.js";
 import { SessionRecorder } from "../recorder/session-recorder.js";
@@ -34,7 +37,29 @@ const UI_HOST = "127.0.0.1";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_HTML_PATH = path.join(CURRENT_DIR, "dashboard.html");
 
-type ControllerMode = "idle" | "running" | "recording";
+export type ControllerMode =
+  | "idle"
+  | "running"
+  | "pausing"
+  | "paused"
+  | "stopping"
+  | "recording";
+
+export interface SessionControlContext {
+  readonly isAborted: () => boolean;
+  readonly shouldStopAfterRun: () => boolean;
+  readonly onRunBoundary: () => Promise<RunBoundaryAction>;
+  readonly onAbort: (listener: () => void) => () => void;
+  readonly emitProgress: (event: RunnerProgressEvent) => void;
+}
+
+export interface AutomationBrowserSession {
+  readonly context: BrowserContext;
+  readonly page: Page;
+  readonly sensor: StateSensor;
+  readonly close: () => Promise<void>;
+  readonly workflowOverride?: Workflow;
+}
 
 export interface UiAutomationRequest {
   readonly workflow: WorkflowName;
@@ -58,7 +83,14 @@ export interface UiServerOptions {
   readonly dataDir?: string;
   readonly isPackaged?: boolean;
   readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
-  readonly runAutomation?: (request: UiAutomationRequest) => Promise<void>;
+  readonly runAutomation?: (
+    request: UiAutomationRequest,
+    control: SessionControlContext,
+  ) => Promise<void>;
+  readonly createSession?: (
+    request: UiAutomationRequest,
+    control: SessionControlContext,
+  ) => Promise<AutomationBrowserSession>;
 }
 
 interface StartRequestBody {
@@ -202,6 +234,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   const sseClients = new Set<ServerResponse>();
   let mode: ControllerMode = "idle";
   let aborted = false;
+  let stopAfterRunRequested = false;
+  let pauseRequested = false;
+  let pauseWaiter: ((action: RunBoundaryAction) => void) | null = null;
+  const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
 
   const broadcast = (payload: Record<string, unknown>): void => {
@@ -217,13 +253,70 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     broadcast({ kind: "status", mode });
   };
 
+  const resolvePauseWaiter = (action: RunBoundaryAction): void => {
+    if (!pauseWaiter) {
+      return;
+    }
+    const resolve = pauseWaiter;
+    pauseWaiter = null;
+    resolve(action);
+  };
+
+  const notifyAbortListeners = (): void => {
+    for (const listener of Array.from(abortListeners)) {
+      listener();
+    }
+  };
+
+  const handleRunBoundary = async (): Promise<RunBoundaryAction> => {
+    if (aborted || stopAfterRunRequested) {
+      return "stop";
+    }
+    if (!pauseRequested) {
+      return "continue";
+    }
+
+    setMode("paused");
+    console.log("Sessao pausada no lobby. Aguardando Retomar ou Parar...");
+    return new Promise<RunBoundaryAction>((resolve) => {
+      pauseWaiter = resolve;
+    });
+  };
+
+  const control: SessionControlContext = {
+    isAborted: () => aborted,
+    shouldStopAfterRun: () => stopAfterRunRequested || aborted,
+    onRunBoundary: handleRunBoundary,
+    onAbort: (listener: () => void) => {
+      abortListeners.add(listener);
+      return () => {
+        abortListeners.delete(listener);
+      };
+    },
+    emitProgress: (event: RunnerProgressEvent) => {
+      broadcast({ kind: "progress", ...event });
+    },
+  };
+
+  async function openDefaultSession(): Promise<AutomationBrowserSession> {
+    const session = await launchPersistentGameBrowser();
+    const sensor = new StateSensor(session.page);
+    sensor.attach();
+    return {
+      context: session.context,
+      page: session.page,
+      sensor,
+      close: () => session.close(),
+    };
+  }
+
   async function runDefaultAutomation(
     request: UiAutomationRequest,
     isDevMode: boolean,
   ): Promise<void> {
-    const session = await launchPersistentGameBrowser();
-    const sensor = new StateSensor(session.page);
-    sensor.attach();
+    const session = options.createSession
+      ? await options.createSession(request, control)
+      : await openDefaultSession();
 
     let autoRecorder: SessionRecorder | null = null;
     if (isDevMode && request.recordTelemetry) {
@@ -256,16 +349,19 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         await runExecutionPlanItem(
           session.context,
           session.page,
-          sensor,
+          session.sensor,
           item,
           request.keybindings,
-          () => aborted,
+          control.isAborted,
           {
             disablePerRunTracing: !isDevMode || Boolean(autoRecorder),
             disableFailureArtifacts: !isDevMode,
-            onEvent: (event: RunnerProgressEvent) => {
-              broadcast({ kind: "progress", ...event });
-            },
+            ...(session.workflowOverride !== undefined
+              ? { workflowOverride: session.workflowOverride }
+              : {}),
+            shouldStopAfterRun: control.shouldStopAfterRun,
+            onRunBoundary: control.onRunBoundary,
+            onEvent: control.emitProgress,
           },
         );
       }
@@ -282,17 +378,27 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
   async function startAutomation(
     request: UiAutomationRequest,
-    runner: (request: UiAutomationRequest) => Promise<void>,
+    runner: (
+      request: UiAutomationRequest,
+      control: SessionControlContext,
+    ) => Promise<void>,
   ): Promise<void> {
     aborted = false;
+    stopAfterRunRequested = false;
+    pauseRequested = false;
+    pauseWaiter = null;
     setMode("running");
 
     try {
-      await runner(request);
+      await runner(request, control);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`Erro na execucao: ${message}`);
     } finally {
+      aborted = false;
+      stopAfterRunRequested = false;
+      pauseRequested = false;
+      resolvePauseWaiter("stop");
       setMode("idle");
     }
   }
@@ -471,13 +577,87 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/pause") {
+      if (mode === "pausing" || mode === "paused") {
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      if (mode !== "running") {
+        sendJson(res, 409, { error: "Nao e possivel pausar no estado atual." });
+        return;
+      }
+      pauseRequested = true;
+      setMode("pausing");
+      console.log("Pausa agendada para o fim da run atual...");
+      sendJson(res, 200, { ok: true, mode });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/resume") {
+      if (mode === "paused") {
+        pauseRequested = false;
+        setMode("running");
+        console.log("Retomando automacao a partir do lobby...");
+        resolvePauseWaiter("continue");
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      if (mode === "pausing") {
+        pauseRequested = false;
+        setMode("running");
+        console.log("Pausa cancelada; continuando execucao...");
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      sendJson(res, 409, { error: "Sessao nao esta pausada." });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/stop") {
+      if (mode === "recording") {
+        aborted = true;
+        console.log("Solicitacao de parada da gravacao enviada pelo painel...");
+        if (stopRecordingCallback) {
+          void stopRecordingCallback();
+        }
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      if (mode === "paused") {
+        stopAfterRunRequested = true;
+        pauseRequested = false;
+        setMode("stopping");
+        console.log("Encerrando sessao pausada e fechando navegador...");
+        resolvePauseWaiter("stop");
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      if (mode === "running" || mode === "pausing") {
+        stopAfterRunRequested = true;
+        pauseRequested = false;
+        setMode("stopping");
+        console.log("Parada graciosa agendada para o fim da run atual...");
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      sendJson(res, 200, { ok: true, mode });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/force-stop") {
       aborted = true;
-      console.log("Solicitacao de parada enviada pelo painel...");
+      stopAfterRunRequested = true;
+      pauseRequested = false;
+      console.log("Forcando parada imediata pelo painel...");
+      if (mode !== "idle" && mode !== "stopping") {
+        setMode("stopping");
+      }
+      resolvePauseWaiter("stop");
+      notifyAbortListeners();
       if (stopRecordingCallback) {
         void stopRecordingCallback();
       }
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, { ok: true, mode });
       return;
     }
 
@@ -486,6 +666,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
   const close = async (): Promise<void> => {
     aborted = true;
+    stopAfterRunRequested = true;
+    pauseRequested = false;
+    resolvePauseWaiter("stop");
+    notifyAbortListeners();
     consoleBroadcasters.delete(broadcast);
     if (stopRecordingCallback) {
       await stopRecordingCallback().catch(() => {});
