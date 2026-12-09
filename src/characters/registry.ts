@@ -1,5 +1,5 @@
 import { KeymapPreset } from "../core/constants.js";
-import type { Character } from "../core/domain.js";
+import type { Character, Keybindings } from "../core/domain.js";
 import { COMBAT_RANGES, createStandardCombatProfile } from "./profiles.js";
 
 interface CharacterSpec {
@@ -50,7 +50,7 @@ const STARTER_CHARACTERS: Record<string, CharacterSpec> = {
 
 export function resolveCharacter(
   characterId: string,
-  keymapPreset: KeymapPreset,
+  keymapOrBindings: KeymapPreset | Keybindings,
 ): Character {
   const normalized = characterId.trim().toLowerCase();
   const spec = STARTER_CHARACTERS[normalized];
@@ -65,7 +65,10 @@ export function resolveCharacter(
     id: spec.id,
     displayName: spec.displayName,
     className: spec.className,
-    combatProfile: createStandardCombatProfile(keymapPreset, spec.attackRangeX),
+    combatProfile: createStandardCombatProfile(
+      keymapOrBindings,
+      spec.attackRangeX,
+    ),
   };
 }
 

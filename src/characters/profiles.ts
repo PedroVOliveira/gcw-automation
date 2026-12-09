@@ -1,7 +1,8 @@
 import { KeymapPreset } from "../core/constants.js";
 import {
-  MOVEMENT_KEYMAPS,
+  keybindingsFromPreset,
   type CombatProfile,
+  type Keybindings,
   type SkillBinding,
 } from "../core/domain.js";
 
@@ -37,18 +38,32 @@ const DEFAULT_SKILLS: readonly SkillBinding[] = [
 ];
 
 export function createStandardCombatProfile(
-  keymapPreset: KeymapPreset,
+  keymapOrBindings: KeymapPreset | Keybindings,
   attackRangeX: number,
 ): CombatProfile {
+  const resolved =
+    typeof keymapOrBindings === "string"
+      ? keybindingsFromPreset(keymapOrBindings)
+      : keymapOrBindings;
+
   return {
-    movement: MOVEMENT_KEYMAPS[keymapPreset],
+    movement: {
+      left: resolved.left,
+      right: resolved.right,
+      up: resolved.up,
+      down: resolved.down,
+    },
     basicAttackKey: "KeyZ",
     petAttackKey: "ShiftLeft",
     petCooldownMs: 14_000,
-    hpPotionKey: "KeyQ",
+    ...(resolved.hpEnabled && resolved.hpKey
+      ? { hpPotionKey: resolved.hpKey }
+      : {}),
     hpPotionThreshold: 0.7,
     hpPotionCooldownMs: 2_500,
-    mpPotionKey: "KeyW",
+    ...(resolved.mpEnabled && resolved.mpKey
+      ? { mpPotionKey: resolved.mpKey }
+      : {}),
     mpPotionThreshold: 2.5,
     mpPotionCooldownMs: 3_500,
     attackRangeX,

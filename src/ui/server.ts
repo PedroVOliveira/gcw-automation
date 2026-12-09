@@ -11,8 +11,18 @@ import {
   StopConditionKind,
   WorkflowName,
 } from "../core/constants.js";
-import type { ExecutionPlanItem } from "../core/domain.js";
+import {
+  keybindingsFromPreset,
+  type ExecutionPlanItem,
+  type Keybindings,
+} from "../core/domain.js";
 import { StateSensor } from "../core/state-sensor.js";
+import {
+  DEFAULT_USER_SETTINGS,
+  loadUserSettings,
+  updateUserSettings,
+  UserSettingsValidationError,
+} from "../core/user-settings.js";
 import {
   runExecutionPlanItem,
   type RunnerProgressEvent,
@@ -35,7 +45,8 @@ interface StartRequestBody {
   readonly stopOnFailure: boolean;
   readonly recordTelemetry?: boolean;
   readonly difficulty: DifficultyPreset;
-  readonly keymap: KeymapPreset;
+  readonly keymap?: KeymapPreset;
+  readonly keybindings?: Keybindings;
 }
 
 interface RecordRequestBody {
@@ -131,10 +142,28 @@ async function listArtifacts(): Promise<
   }
 }
 
-async function startAutomation(body: StartRequestBody): Promise<void> {
+async function resolveRunKeybindings(
+  body: StartRequestBody,
+  dataDir?: string,
+): Promise<Keybindings> {
+  if (body.keybindings) {
+    return body.keybindings;
+  }
+  if (body.keymap) {
+    return keybindingsFromPreset(body.keymap);
+  }
+  const settings = await loadUserSettings(dataDir);
+  return settings.keybindings;
+}
+
+async function startAutomation(
+  body: StartRequestBody,
+  dataDir?: string,
+): Promise<void> {
   aborted = false;
   setMode("running");
 
+  const resolvedKeybindings = await resolveRunKeybindings(body, dataDir);
   const session = await launchPersistentGameBrowser();
   const sensor = new StateSensor(session.page);
   sensor.attach();
@@ -175,7 +204,7 @@ async function startAutomation(body: StartRequestBody): Promise<void> {
         session.page,
         sensor,
         item,
-        body.keymap,
+        resolvedKeybindings,
         () => aborted,
         {
           disablePerRunTracing: Boolean(autoRecorder),
@@ -242,9 +271,20 @@ async function startRecording(body: RecordRequestBody): Promise<void> {
   });
 }
 
+export interface UiServerOptions {
+  readonly dataDir?: string;
+}
+
+export interface UiServerInstance {
+  readonly server: http.Server;
+  readonly request: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
 async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
+  options?: UiServerOptions,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
 
@@ -252,6 +292,38 @@ async function handleRequest(
     const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(html);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/settings") {
+    const settings = await loadUserSettings(options?.dataDir);
+    sendJson(res, 200, {
+      settings,
+      defaults: DEFAULT_USER_SETTINGS,
+      isDevMode: process.env.GCW_PACKAGED !== "1",
+    });
+    return;
+  }
+
+  if (req.method === "PUT" && url.pathname === "/api/settings") {
+    let body: unknown;
+    try {
+      body = await readJsonBody<unknown>(req);
+    } catch {
+      sendJson(res, 400, { error: "JSON invalido no corpo da requisicao." });
+      return;
+    }
+
+    try {
+      const settings = await updateUserSettings(body, options?.dataDir);
+      sendJson(res, 200, { settings });
+    } catch (error: unknown) {
+      if (error instanceof UserSettingsValidationError) {
+        sendJson(res, 400, { error: error.message });
+        return;
+      }
+      throw error;
+    }
     return;
   }
 
@@ -298,7 +370,7 @@ async function handleRequest(
       return;
     }
     const body = await readJsonBody<StartRequestBody>(req);
-    void startAutomation(body);
+    void startAutomation(body, options?.dataDir);
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -333,27 +405,22 @@ export interface RunningUiServer {
   readonly close: () => Promise<void>;
 }
 
-export async function startUiServer(
-  port: number = UI_PORT,
-): Promise<RunningUiServer> {
-  installConsoleBridge();
-
-  const server = http.createServer((req, res) => {
-    void handleRequest(req, res).catch((error: unknown) => {
+export function createUiServer(options?: UiServerOptions): UiServerInstance {
+  const request = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> => {
+    try {
+      await handleRequest(req, res, options);
+    } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       sendJson(res, 500, { error: message });
-    });
-  });
+    }
+  };
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(port, UI_HOST, () => resolve());
+  const server = http.createServer((req, res) => {
+    void request(req, res);
   });
-
-  const address = server.address();
-  const actualPort =
-    address !== null && typeof address === "object" ? address.port : port;
-  const url = `http://${UI_HOST}:${actualPort}`;
 
   const close = async (): Promise<void> => {
     aborted = true;
@@ -364,10 +431,33 @@ export async function startUiServer(
       client.end();
     }
     sseClients.clear();
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
+    if (server.listening) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
   };
+
+  return { server, request, close };
+}
+
+export async function startUiServer(
+  port: number = UI_PORT,
+  options?: UiServerOptions,
+): Promise<RunningUiServer> {
+  installConsoleBridge();
+
+  const { server, close } = createUiServer(options);
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, UI_HOST, () => resolve());
+  });
+
+  const address = server.address();
+  const actualPort =
+    address !== null && typeof address === "object" ? address.port : port;
+  const url = `http://${UI_HOST}:${actualPort}`;
 
   console.log(`Painel GCW Automation disponivel em: ${url}`);
   return { url, port: actualPort, close };
