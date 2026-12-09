@@ -3,7 +3,10 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright";
-import { launchPersistentGameBrowser } from "../core/browser.js";
+import {
+  openGameBrowserSession,
+  type PersistentGameSession,
+} from "../core/browser.js";
 import {
   DifficultyPreset,
   GAME_LOBBY_URL,
@@ -61,6 +64,7 @@ export interface AutomationBrowserSession {
   readonly page: Page;
   readonly sensor: StateSensor;
   readonly close: () => Promise<void>;
+  readonly isEmbedded?: boolean;
   readonly workflowOverride?: Workflow;
   readonly resolveWorkflowOverride?: (workflow: WorkflowName) => Workflow;
 }
@@ -87,6 +91,8 @@ export interface UiServerOptions {
   readonly dataDir?: string;
   readonly isPackaged?: boolean;
   readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
+  readonly openBrowserSession?: () => Promise<PersistentGameSession>;
+  readonly workflowOverride?: Workflow;
   readonly runAutomation?: (
     request: UiAutomationRequest,
     control: SessionControlContext,
@@ -256,6 +262,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   let pauseWaiter: ((action: RunBoundaryAction) => void) | null = null;
   let activeConfig: UiAutomationRequest | null = null;
   let pendingConfig: UiAutomationRequest | null = null;
+  let activeSessionIsEmbedded = false;
   const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
 
@@ -320,7 +327,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   };
 
   async function openDefaultSession(): Promise<AutomationBrowserSession> {
-    const session = await launchPersistentGameBrowser();
+    const session = options.openBrowserSession
+      ? await options.openBrowserSession()
+      : await openGameBrowserSession();
     const sensor = new StateSensor(session.page);
     sensor.attach();
     return {
@@ -328,6 +337,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       page: session.page,
       sensor,
       close: () => session.close(),
+      isEmbedded: Boolean(session.isEmbedded),
+      ...(options.workflowOverride !== undefined
+        ? { workflowOverride: options.workflowOverride }
+        : {}),
     };
   }
 
@@ -338,6 +351,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     const session = options.createSession
       ? await options.createSession(request, control)
       : await openDefaultSession();
+    activeSessionIsEmbedded = Boolean(session.isEmbedded);
 
     let autoRecorder: SessionRecorder | null = null;
     if (isDevMode && request.recordTelemetry) {
@@ -475,6 +489,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
         );
       }
+      activeSessionIsEmbedded = false;
       await session.close().catch(() => {});
     }
   }
@@ -514,7 +529,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     aborted = false;
     setMode("recording");
 
-    const session = await launchPersistentGameBrowser();
+    const session = options.openBrowserSession
+      ? await options.openBrowserSession()
+      : await openGameBrowserSession();
     const recorder = new SessionRecorder(session.context, session.page, {
       workflow: body.workflow,
       character: body.character,
@@ -536,6 +553,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       finished = true;
       stopRecordingCallback = null;
       const metadata = await recorder.stop();
+      activeSessionIsEmbedded = false;
       await session.close().catch(() => {});
       console.log(
         `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
@@ -876,7 +894,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         stopAfterRunRequested = true;
         pauseRequested = false;
         setMode("stopping");
-        console.log("Encerrando sessao pausada e fechando navegador...");
+        console.log(
+          activeSessionIsEmbedded
+            ? "Encerrando sessao pausada e desconectando automacao..."
+            : "Encerrando sessao pausada e fechando navegador...",
+        );
         resolvePauseWaiter("stop");
         sendJson(res, 200, { ok: true, mode });
         return;

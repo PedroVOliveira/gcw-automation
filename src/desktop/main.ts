@@ -16,6 +16,20 @@ import type { StageRect } from "./stage-layout.js";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "preload.cjs");
 const GAME_SESSION_PARTITION = "persist:gcw-game";
+const DEFAULT_CDP_PORT = 9229;
+
+function resolveCdpPort(rawPort: string | undefined): number {
+  const parsed = rawPort ? Number.parseInt(rawPort, 10) : Number.NaN;
+  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
+    return parsed;
+  }
+  return DEFAULT_CDP_PORT;
+}
+
+const CDP_PORT = resolveCdpPort(process.env.GCW_CDP_PORT);
+app.commandLine.appendSwitch("remote-debugging-port", String(CDP_PORT));
+app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
+process.env.GCW_CDP_ENDPOINT = `http://127.0.0.1:${CDP_PORT}`;
 
 const IPC_CHANNELS = {
   setStageBounds: "gcw:stage-bounds",
