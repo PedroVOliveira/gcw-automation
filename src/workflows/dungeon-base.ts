@@ -161,12 +161,13 @@ export async function prepareDungeonRoom(
 ): Promise<void> {
   const { page, sensor, character, isAborted } = ctx;
 
-  if (!sensor.getSnapshot().isInLobby && !sensor.getSnapshot().isInMatch) {
+  if (!sensor.getSnapshot().isInLobby) {
+    sensor.resetMatchState();
     await page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
   }
 
   const alreadyInRoom = await sensor.waitFor(
-    (snap) => snap.room?.dungeon === dungeonKey,
+    (snap) => snap.isInLobby && snap.room?.dungeon === dungeonKey,
     4_000,
     isAborted,
   );
@@ -216,7 +217,7 @@ export async function prepareDungeonRoom(
   }
 
   const readyInRoom = await sensor.waitFor(
-    (snap) => snap.room?.dungeon === dungeonKey,
+    (snap) => snap.isInLobby && snap.room?.dungeon === dungeonKey,
     ROOM_WAIT_TIMEOUT_MS,
     isAborted,
     250,
