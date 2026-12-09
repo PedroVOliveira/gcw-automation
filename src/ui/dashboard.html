@@ -288,7 +288,7 @@
           inset 0 0 8px rgba(248, 211, 84, 0.25);
         transform: translateY(-1px);
       }
-      .char-portrait-frame {
+      .character-portrait-frame {
         display: block;
         width: 100%;
         aspect-ratio: 1 / 1;
@@ -297,17 +297,17 @@
         background: #060b0f;
         border: 1px solid rgba(0, 0, 0, 0.65);
       }
-      .chip.active .char-portrait-frame {
+      .chip.active .character-portrait-frame {
         border-color: rgba(248, 211, 84, 0.85);
       }
-      .char-portrait-img {
+      .character-portrait-img {
         display: block;
         width: 100%;
         height: 100%;
         object-fit: cover;
         pointer-events: none;
       }
-      .char-name {
+      .character-name {
         font-size: 10px;
         font-weight: 600;
         line-height: 1.1;
@@ -318,7 +318,7 @@
         text-overflow: ellipsis;
         max-width: 100%;
       }
-      .chip.active .char-name {
+      .chip.active .character-name {
         color: #ffe89a;
         font-weight: 700;
         text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
@@ -773,7 +773,7 @@
         <h1 id="headerTitle">GCW Automation</h1>
       </div>
       <div class="header-actions">
-        <button id="tutorialBtn" type="button" class="btn-header plate">Como usar</button>
+        <button id="tutorialBtn" type="button" class="btn-header">Como usar</button>
         <div class="badge">
           <span id="statusDot" class="dot"></span>
           <span id="statusText">Ocioso</span>
@@ -905,7 +905,6 @@
                 <img
                   id="statCurrentPortrait"
                   class="stat-current-portrait"
-                  src=""
                   alt=""
                   draggable="false"
                   hidden
@@ -1188,17 +1187,17 @@
             el.title = displayName;
 
             const frame = document.createElement("span");
-            frame.className = "char-portrait-frame";
+            frame.className = "character-portrait-frame";
 
             const img = document.createElement("img");
-            img.className = "char-portrait-img";
+            img.className = "character-portrait-img";
             img.src = `/assets/characters/${id}.png`;
             img.alt = displayName;
             img.draggable = false;
             frame.appendChild(img);
 
             const caption = document.createElement("span");
-            caption.className = "char-name";
+            caption.className = "character-name";
             caption.textContent = displayName;
 
             el.appendChild(frame);

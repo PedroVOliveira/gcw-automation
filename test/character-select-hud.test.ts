@@ -103,7 +103,7 @@ describe("Visual Ticket 02: Character select grid and telemetry HUD mini-portrai
   let tempDataDir: string;
 
   before(async () => {
-    tempDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-char-hud-"));
+    tempDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-character-hud-"));
     await updateUserSettings({ tutorialSeen: true }, tempDataDir);
     app = createUiApp({ dataDir: tempDataDir });
     browser = await chromium.launch({ headless: true });
