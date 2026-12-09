@@ -126,25 +126,99 @@
         gap: 10px;
       }
       .chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 4px;
+        padding: 6px;
+        border-radius: 8px;
+        background: linear-gradient(180deg, #070d12 0%, #0b141c 100%);
+        border: 1px solid rgba(126, 168, 192, 0.28);
+        box-shadow:
+          inset 0 2px 6px rgba(0, 0, 0, 0.72),
+          0 1px 0 rgba(255, 255, 255, 0.04);
       }
       .chip {
-        padding: 6px 12px;
-        border-radius: 8px;
-        border: 1px solid var(--border);
-        background: var(--bg);
-        color: var(--muted);
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 2px 4px;
+        border-radius: 6px;
+        border: 1.5px solid rgba(255, 255, 255, 0.1);
+        background: linear-gradient(
+          180deg,
+          rgba(22, 34, 44, 0.92) 0%,
+          rgba(10, 17, 24, 0.96) 100%
+        );
+        color: #a9bac7;
         cursor: pointer;
-        font-size: 13px;
         user-select: none;
-        transition: 0.15s;
+        transition:
+          transform 0.14s ease,
+          border-color 0.14s ease,
+          box-shadow 0.14s ease,
+          filter 0.14s ease,
+          color 0.14s ease;
+      }
+      .chip:hover:not(.active) {
+        border-color: rgba(248, 211, 84, 0.55);
+        filter: brightness(1.12);
+        color: #eef5fa;
+      }
+      .chip:focus-visible {
+        outline: 2px solid #f8d354;
+        outline-offset: 1px;
       }
       .chip.active {
-        border-color: var(--accent);
-        color: var(--text);
-        background: rgba(245, 158, 11, 0.14);
+        z-index: 2;
+        border: 2px solid #f8d354;
+        background: linear-gradient(
+          180deg,
+          rgba(248, 211, 84, 0.22) 0%,
+          rgba(224, 147, 34, 0.14) 100%
+        );
+        color: #ffe89a;
+        box-shadow:
+          0 0 0 1px #e09322,
+          0 0 12px rgba(248, 211, 84, 0.6),
+          inset 0 0 8px rgba(248, 211, 84, 0.25);
+        transform: translateY(-1px);
+      }
+      .char-portrait-frame {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        border-radius: 4px;
+        overflow: hidden;
+        background: #060b0f;
+        border: 1px solid rgba(0, 0, 0, 0.65);
+      }
+      .chip.active .char-portrait-frame {
+        border-color: rgba(248, 211, 84, 0.85);
+      }
+      .char-portrait-img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        pointer-events: none;
+      }
+      .char-name {
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.1;
+        letter-spacing: 0.2px;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+      }
+      .chip.active .char-name {
+        color: #ffe89a;
+        font-weight: 700;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
       }
       .actions {
         display: flex;
@@ -183,6 +257,30 @@
       .stat .v.ok { color: var(--ok); }
       .stat .v.bad { color: var(--danger); }
       .stat .v.info { color: var(--info); }
+      .stat-current-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 2px;
+        min-width: 0;
+      }
+      .stat-current-row .v {
+        margin-top: 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .stat-current-portrait {
+        width: 28px;
+        height: 28px;
+        flex: 0 0 28px;
+        border-radius: 5px;
+        object-fit: cover;
+        border: 1.5px solid #f8d354;
+        box-shadow: 0 0 6px rgba(248, 211, 84, 0.35);
+        background: #060b0f;
+      }
       .logs {
         background: #090d12;
         border: 1px solid var(--border);
@@ -585,7 +683,17 @@
           <div class="stats">
             <div class="stat">
               <div class="k">Execução Atual</div>
-              <div id="statCurrent" class="v info">—</div>
+              <div class="stat-current-row">
+                <img
+                  id="statCurrentPortrait"
+                  class="stat-current-portrait"
+                  src=""
+                  alt=""
+                  draggable="false"
+                  hidden
+                />
+                <div id="statCurrent" class="v info">—</div>
+              </div>
             </div>
             <div class="stat">
               <div class="k">Vitórias</div>
@@ -708,6 +816,7 @@
       const logsBox = document.getElementById("logsBox");
       const diagList = document.getElementById("diagList");
       const statCurrent = document.getElementById("statCurrent");
+      const statCurrentPortrait = document.getElementById("statCurrentPortrait");
       const statVictories = document.getElementById("statVictories");
       const statDefeats = document.getElementById("statDefeats");
       const statFailures = document.getElementById("statFailures");
@@ -848,25 +957,50 @@
       }
 
       function renderChips() {
-        charChipsEl.innerHTML = "";
-        for (const id of ALL_CHARS) {
-          const isSelected = selectedCharacterId === id;
-          const el = document.createElement("button");
-          el.type = "button";
-          el.className = "chip" + (isSelected ? " active" : "");
-          el.dataset.characterId = id;
-          el.setAttribute("role", "radio");
+        if (charChipsEl.children.length === 0) {
+          for (const id of ALL_CHARS) {
+            const displayName = id.charAt(0).toUpperCase() + id.slice(1);
+            const el = document.createElement("button");
+            el.type = "button";
+            el.className = "chip";
+            el.dataset.characterId = id;
+            el.setAttribute("role", "radio");
+            el.setAttribute("aria-checked", "false");
+            el.title = displayName;
+
+            const frame = document.createElement("span");
+            frame.className = "char-portrait-frame";
+
+            const img = document.createElement("img");
+            img.className = "char-portrait-img";
+            img.src = `/assets/characters/${id}.png`;
+            img.alt = displayName;
+            img.draggable = false;
+            frame.appendChild(img);
+
+            const caption = document.createElement("span");
+            caption.className = "char-name";
+            caption.textContent = displayName;
+
+            el.appendChild(frame);
+            el.appendChild(caption);
+
+            el.onclick = () => {
+              if (selectedCharacterId === id) {
+                return;
+              }
+              selectedCharacterId = id;
+              renderChips();
+              handleConfigChanged();
+            };
+            charChipsEl.appendChild(el);
+          }
+        }
+
+        for (const el of charChipsEl.children) {
+          const isSelected = el.dataset.characterId === selectedCharacterId;
+          el.classList.toggle("active", isSelected);
           el.setAttribute("aria-checked", String(isSelected));
-          el.textContent = id.charAt(0).toUpperCase() + id.slice(1);
-          el.onclick = () => {
-            if (selectedCharacterId === id) {
-              return;
-            }
-            selectedCharacterId = id;
-            renderChips();
-            handleConfigChanged();
-          };
-          charChipsEl.appendChild(el);
         }
       }
 
@@ -1371,6 +1505,17 @@
         }
         if (msg.kind === "progress") {
           statCurrent.textContent = `${msg.workflow} · ${msg.characterId}`;
+          if (msg.characterId && ALL_CHARS.includes(msg.characterId)) {
+            const nextSrc = `/assets/characters/${msg.characterId}.png`;
+            if (statCurrentPortrait.getAttribute("src") !== nextSrc) {
+              statCurrentPortrait.src = nextSrc;
+            }
+            statCurrentPortrait.alt =
+              msg.characterId.charAt(0).toUpperCase() + msg.characterId.slice(1);
+            statCurrentPortrait.hidden = false;
+          } else {
+            statCurrentPortrait.hidden = true;
+          }
           statVictories.textContent = String(msg.victories);
           statDefeats.textContent = String(msg.defeats);
           statFailures.textContent = String(msg.failures);
