@@ -126,6 +126,49 @@
           inset 0 1px 0 rgba(255, 240, 185, 0.28),
           0 0 10px rgba(248, 211, 84, 0.22);
       }
+      .btn-header[hidden] {
+        display: none;
+      }
+      .btn-header:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-header:disabled:hover {
+        background: linear-gradient(180deg, #1c3d4d 0%, #132a36 100%);
+        border-color: var(--border-bright);
+        color: #e6f2f8;
+        box-shadow:
+          inset 0 1px 0 rgba(173, 222, 245, 0.24),
+          0 2px 6px rgba(3, 10, 15, 0.45);
+      }
+      .btn-header-expand {
+        border-color: rgba(248, 211, 84, 0.55);
+        color: #ffe89a;
+      }
+      .btn-header-pause.resuming {
+        border-color: var(--ok);
+        background: linear-gradient(180deg, rgba(52, 211, 153, 0.28) 0%, rgba(16, 120, 88, 0.35) 100%);
+        color: #d1fae5;
+      }
+      .btn-panel-toggle {
+        margin-left: auto;
+        padding: 4px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(156, 183, 199, 0.4);
+        background: rgba(11, 25, 33, 0.65);
+        color: #dbeaf2;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.25px;
+        text-transform: none;
+        cursor: pointer;
+        transition: border-color 0.15s, color 0.15s, background 0.15s;
+      }
+      .btn-panel-toggle:hover {
+        border-color: var(--gold-light);
+        color: #ffe89a;
+        background: rgba(24, 53, 68, 0.9);
+      }
       .badge {
         display: inline-flex;
         align-items: center;
@@ -157,6 +200,16 @@
         gap: 20px;
         padding: 18px 22px;
         width: 100%;
+      }
+      .grid.sidebar-collapsed {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+      }
+      .grid.sidebar-collapsed .config-panel {
+        display: none;
+      }
+      .grid.sidebar-collapsed .stage-slot {
+        max-height: calc(100vh - 156px);
       }
       @media (max-width: 960px) {
         .grid { grid-template-columns: 1fr; }
@@ -847,10 +900,30 @@
   <body>
     <header>
       <div class="header-brand">
+        <button
+          id="expandConfigBtn"
+          type="button"
+          class="btn-header btn-header-expand"
+          aria-expanded="false"
+          aria-controls="configPanel"
+          title="Expandir painel de configurações"
+          hidden
+        >
+          ▶ Configurações
+        </button>
         <span class="brand-crest" aria-hidden="true">✦</span>
         <h1 id="headerTitle">GCW Automation</h1>
       </div>
       <div class="header-actions">
+        <button
+          id="headerPauseBtn"
+          type="button"
+          class="btn-header btn-header-pause"
+          disabled
+          hidden
+        >
+          Pausar
+        </button>
         <button id="tutorialBtn" type="button" class="btn-header">Como usar</button>
         <div class="badge">
           <span id="statusDot" class="dot"></span>
@@ -859,10 +932,22 @@
       </div>
     </header>
 
-    <div class="grid">
-      <div class="config-panel">
+    <div id="mainGrid" class="grid">
+      <div id="configPanel" class="config-panel">
         <div class="card">
-          <h2>Configuração da Execução</h2>
+          <h2>
+            <span class="card-title-text">Configuração da Execução</span>
+            <button
+              id="collapseConfigBtn"
+              type="button"
+              class="btn-panel-toggle"
+              aria-expanded="true"
+              aria-controls="configPanel"
+              title="Recolher painel de configurações"
+            >
+              ◀ Recolher
+            </button>
+          </h2>
 
           <label class="field-label">Mapa / Workflow</label>
           <select id="workflowSelect">
@@ -1115,6 +1200,12 @@
       let pendingServerApply = false;
 
       const headerTitle = document.getElementById("headerTitle");
+      const mainGrid = document.getElementById("mainGrid");
+      const configPanel = document.getElementById("configPanel");
+      const collapseConfigBtn = document.getElementById("collapseConfigBtn");
+      const expandConfigBtn = document.getElementById("expandConfigBtn");
+      const headerPauseBtn = document.getElementById("headerPauseBtn");
+      let sidebarCollapsed = false;
       const gameStageSlot = document.getElementById("gameStageSlot");
       const gameStageWebFallback = document.getElementById("gameStageWebFallback");
       const gameStageElectronBackdrop = document.getElementById(
@@ -1250,6 +1341,28 @@
           return;
         }
         stageBoundsRafId = window.requestAnimationFrame(syncStageBoundsNow);
+      }
+
+      function setSidebarCollapsed(collapsed) {
+        sidebarCollapsed = Boolean(collapsed);
+        if (mainGrid) {
+          mainGrid.classList.toggle("sidebar-collapsed", sidebarCollapsed);
+        }
+        if (configPanel) {
+          configPanel.hidden = sidebarCollapsed;
+        }
+        if (collapseConfigBtn) {
+          collapseConfigBtn.setAttribute("aria-expanded", String(!sidebarCollapsed));
+        }
+        if (expandConfigBtn) {
+          expandConfigBtn.hidden = !sidebarCollapsed;
+          expandConfigBtn.setAttribute("aria-expanded", String(!sidebarCollapsed));
+        }
+        if (headerPauseBtn) {
+          headerPauseBtn.hidden = !sidebarCollapsed;
+        }
+        syncStageBoundsNow();
+        scheduleStageBoundsSync();
       }
 
       function initDesktopStage() {
@@ -1423,6 +1536,11 @@
         } else {
           pauseBtn.disabled = true;
           pauseBtn.textContent = "Pausar";
+        }
+        if (headerPauseBtn) {
+          headerPauseBtn.disabled = pauseBtn.disabled;
+          headerPauseBtn.textContent = pauseBtn.textContent;
+          headerPauseBtn.classList.toggle("resuming", mode === "paused");
         }
 
         const isStopping = mode === "stopping";
@@ -1871,14 +1989,19 @@
         }
       };
 
-      pauseBtn.onclick = async () => {
+      async function handlePauseResumeClick() {
         const endpoint = currentMode === "paused" ? "/api/resume" : "/api/pause";
         const res = await fetch(endpoint, { method: "POST" });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ error: "Falha ao pausar/retomar" }));
           appendLog("error", err.error || "Falha ao pausar/retomar");
         }
-      };
+      }
+
+      pauseBtn.onclick = handlePauseResumeClick;
+      if (headerPauseBtn) {
+        headerPauseBtn.onclick = handlePauseResumeClick;
+      }
 
       stopBtn.onclick = async () => {
         const endpoint = currentMode === "stopping" ? "/api/force-stop" : "/api/stop";
@@ -1949,6 +2072,18 @@
         syncDifficultyOptions();
         handleConfigChanged();
       };
+
+      if (collapseConfigBtn) {
+        collapseConfigBtn.onclick = () => {
+          setSidebarCollapsed(true);
+        };
+      }
+
+      if (expandConfigBtn) {
+        expandConfigBtn.onclick = () => {
+          setSidebarCollapsed(false);
+        };
+      }
 
       renderChips();
       renderKeybindings();
