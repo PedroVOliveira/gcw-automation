@@ -326,9 +326,15 @@ describe("Ticket 03: Compact telemetry strip, stage controls & modal visibility"
         };
         return {
           boundsCount: w.__gcwDesktopCalls.bounds.length,
+          visibleCalls: [...w.__gcwDesktopCalls.visible],
           lastVisible: w.__gcwDesktopCalls.visible.at(-1),
         };
       });
+      assert.equal(
+        afterAutoOpen.visibleCalls.includes(true),
+        false,
+        "setGameVisible(true) must NOT be called before first-run tutorial modal is dismissed",
+      );
       assert.equal(
         afterAutoOpen.lastVisible,
         false,
@@ -458,6 +464,30 @@ describe("Ticket 03: Compact telemetry strip, stage controls & modal visibility"
       assert.ok(
         afterAllClosed.boundsCount > afterBothOpen.boundsCount,
         "Expected stage bounds to re-sync when all panel modals close",
+      );
+
+      // Verify a CSS-hidden modal (display: none without [hidden]) does NOT falsely hide the game view
+      await page.evaluate(() => {
+        const cssHiddenModal = document.createElement("div");
+        cssHiddenModal.id = "cssHiddenPanelModal";
+        cssHiddenModal.className = "modal-backdrop";
+        cssHiddenModal.setAttribute("role", "dialog");
+        cssHiddenModal.setAttribute("aria-modal", "true");
+        cssHiddenModal.style.display = "none";
+        document.body.appendChild(cssHiddenModal);
+      });
+      await page.waitForTimeout(40);
+
+      const afterCssHiddenModal = await page.evaluate(() => {
+        const w = window as unknown as {
+          __gcwDesktopCalls: { visible: boolean[] };
+        };
+        return w.__gcwDesktopCalls.visible.at(-1);
+      });
+      assert.equal(
+        afterCssHiddenModal,
+        true,
+        "Expected CSS-hidden modal (display: none) not to hide game view",
       );
 
       // Finally verify a standalone non-tutorial modal (<dialog open>) also hides & restores

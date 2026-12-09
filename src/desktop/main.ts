@@ -8,6 +8,10 @@ import {
   type IpcMainEvent,
 } from "electron";
 import {
+  resolveCdpEndpoint,
+  resolveCdpPortSwitch,
+} from "./cdp-config.js";
+import {
   GameViewController,
   type GameViewAdapter,
 } from "./game-view-controller.js";
@@ -16,20 +20,16 @@ import type { StageRect } from "./stage-layout.js";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "preload.cjs");
 const GAME_SESSION_PARTITION = "persist:gcw-game";
-const DEFAULT_CDP_PORT = 9229;
 
-function resolveCdpPort(rawPort: string | undefined): number {
-  const parsed = rawPort ? Number.parseInt(rawPort, 10) : Number.NaN;
-  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 65535) {
-    return parsed;
-  }
-  return DEFAULT_CDP_PORT;
-}
-
-const CDP_PORT = resolveCdpPort(process.env.GCW_CDP_PORT);
-app.commandLine.appendSwitch("remote-debugging-port", String(CDP_PORT));
+const REQUESTED_CDP_PORT = resolveCdpPortSwitch(process.env.GCW_CDP_PORT);
+app.commandLine.appendSwitch(
+  "remote-debugging-port",
+  String(REQUESTED_CDP_PORT),
+);
 app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
-process.env.GCW_CDP_ENDPOINT = `http://127.0.0.1:${CDP_PORT}`;
+if (REQUESTED_CDP_PORT > 0) {
+  process.env.GCW_CDP_ENDPOINT = `http://127.0.0.1:${REQUESTED_CDP_PORT}`;
+}
 
 const IPC_CHANNELS = {
   setStageBounds: "gcw:stage-bounds",
@@ -133,8 +133,13 @@ function registerDesktopIpc(window: BrowserWindow): () => void {
 }
 
 async function createMainWindow(): Promise<void> {
-  process.env.GCW_DATA_DIR = app.getPath("userData");
+  const userDataDir = app.getPath("userData");
+  process.env.GCW_DATA_DIR = userDataDir;
   process.env.GCW_PACKAGED = app.isPackaged ? "1" : "0";
+  process.env.GCW_CDP_ENDPOINT = await resolveCdpEndpoint({
+    explicitPort: REQUESTED_CDP_PORT,
+    userDataDir,
+  });
 
   const [{ startUiServer }, { GAME_LOBBY_URL }] = await Promise.all([
     import("../ui/server.js"),

@@ -1,8 +1,7 @@
 import fs from "node:fs/promises";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { GAME_LOBBY_URL, PROJECT_PATHS, VIEWPORT } from "./constants.js";
+import { GAME_ORIGIN, PROJECT_PATHS, VIEWPORT } from "./constants.js";
 
-const DEFAULT_GAME_ORIGIN = new URL(GAME_LOBBY_URL).origin;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 export interface PersistentGameSession {
@@ -40,7 +39,7 @@ function isExternalWebPageUrl(rawUrl: string): boolean {
 
 export function selectEmbeddedGamePage(
   pages: readonly Page[],
-  gameOrigin: string = DEFAULT_GAME_ORIGIN,
+  gameOrigin: string = GAME_ORIGIN,
 ): Page {
   const normalizedOrigin = gameOrigin.replace(/\/+$/, "");
 

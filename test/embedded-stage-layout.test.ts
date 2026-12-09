@@ -6,8 +6,10 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
+import { BERKAS_CONSTANTS } from "../src/core/constants.js";
 import { updateUserSettings } from "../src/core/user-settings.js";
 import { createUiApp, type UiApp } from "../src/ui/server.js";
+import { clickLogicalPoint } from "../src/workflows/dungeon-base.js";
 import {
   computeEmbeddedStageBounds,
   DEFAULT_LOGICAL_VIEWPORT,
@@ -453,6 +455,107 @@ describe("Ticket 01: Full-width stage layout, web fallback & Electron bounds syn
     } finally {
       await page.close();
       await app.close();
+    }
+  });
+});
+
+describe("Coordinate accuracy under 16:9 zoom (clickLogicalPoint)", () => {
+  let browser: Browser;
+
+  before(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+
+  after(async () => {
+    await browser.close();
+  });
+
+  it("hits calibrated 1280x720 targets accurately at 0.85x, 1.0x, and 1.25x zoom", async () => {
+    const targets = [
+      { id: "char-switch", ...BERKAS_CONSTANTS.roomCharSwitchPoint },
+      { id: "slot-close", ...BERKAS_CONSTANTS.roomSlotClosePoints[0] },
+      { id: "diff-normal", ...BERKAS_CONSTANTS.difficultyButtons.normal },
+      { id: "diff-master", ...BERKAS_CONSTANTS.difficultyButtons.master },
+      { id: "center-canvas", x: 640, y: 360 },
+    ];
+
+    const buttonsHtml = targets
+      .map(
+        (t) =>
+          `<button id="${t.id}" style="position:absolute;left:${t.x}px;top:${t.y}px;width:24px;height:24px;margin:0;padding:0;border:0;transform:translate(-50%,-50%)">${t.id}</button>`,
+      )
+      .join("");
+
+    const html = `
+      <!doctype html>
+      <html>
+        <head>
+          <style>
+            html, body { margin: 0; padding: 0; width: 1280px; height: 720px; overflow: hidden; position: relative; }
+          </style>
+        </head>
+        <body>
+          ${buttonsHtml}
+          <script>
+            window.__hits = [];
+            document.addEventListener("click", (e) => {
+              window.__hits.push(e.target && e.target.id ? e.target.id : "");
+            });
+          </script>
+        </body>
+      </html>
+    `;
+
+    for (const zoomFactor of [0.85, 1.0, 1.25]) {
+      const width = Math.round(1280 * zoomFactor);
+      const height = Math.round(720 * zoomFactor);
+      const page = await browser.newPage({ viewport: { width, height } });
+      try {
+        await page.setContent(html);
+        await page.evaluate((z) => {
+          document.documentElement.style.zoom = String(z);
+        }, zoomFactor);
+
+        for (const target of targets) {
+          await clickLogicalPoint(page, target.x, target.y);
+        }
+
+        const hits = await page.evaluate(
+          () => (window as unknown as { __hits: string[] }).__hits,
+        );
+        assert.deepEqual(
+          hits,
+          targets.map((t) => t.id),
+          `Expected all calibrated 1280x720 clicks to hit at CSS zoom ${zoomFactor}x`,
+        );
+      } finally {
+        await page.close();
+      }
+    }
+
+    // Also verify when Chromium PageScaleFactor is active (viewport 1600x900 @ 1.25x -> 1280x720 visual viewport)
+    const scaledPage = await browser.newPage({
+      viewport: { width: 1600, height: 900 },
+    });
+    try {
+      await scaledPage.setContent(html);
+      const cdp = await scaledPage.context().newCDPSession(scaledPage);
+      await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.25 });
+
+      for (const target of targets) {
+        await clickLogicalPoint(scaledPage, target.x, target.y);
+      }
+
+      const hits = await scaledPage.evaluate(
+        () => (window as unknown as { __hits: string[] }).__hits,
+      );
+      assert.deepEqual(
+        hits,
+        targets.map((t) => t.id),
+        "Expected all calibrated 1280x720 clicks to hit under Chromium PageScaleFactor 1.25x",
+      );
+    } finally {
+      await scaledPage.close();
     }
   });
 });

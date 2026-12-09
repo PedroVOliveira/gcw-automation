@@ -10,6 +10,7 @@ import {
 import {
   DifficultyPreset,
   GAME_LOBBY_URL,
+  GAME_ORIGIN,
   KeymapPreset,
   PROJECT_PATHS,
   StopConditionKind,
@@ -116,8 +117,6 @@ interface StartRequestBody {
   readonly keymap?: KeymapPreset;
   readonly keybindings?: Keybindings;
 }
-
-const GAME_ORIGIN = new URL(GAME_LOBBY_URL).origin;
 
 function isOnGameOrigin(rawUrl: string): boolean {
   try {
@@ -336,10 +335,18 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     },
   };
 
+  const openBrowserSession = (): Promise<PersistentGameSession> =>
+    options.openBrowserSession
+      ? options.openBrowserSession()
+      : openGameBrowserSession();
+
+  const resolveRecordingsDir = (): { readonly recordingsDir?: string } =>
+    options.dataDir !== undefined
+      ? { recordingsDir: path.join(options.dataDir, "recordings") }
+      : {};
+
   async function openDefaultSession(): Promise<AutomationBrowserSession> {
-    const session = options.openBrowserSession
-      ? await options.openBrowserSession()
-      : await openGameBrowserSession();
+    const session = await openBrowserSession();
     const sensor = new StateSensor(session.page);
     sensor.attach();
     return {
@@ -369,9 +376,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         workflow: `${request.workflow}-auto`,
         character: request.characterId,
         startUrl: GAME_LOBBY_URL,
-        ...(options.dataDir !== undefined
-          ? { recordingsDir: path.join(options.dataDir, "recordings") }
-          : {}),
+        ...resolveRecordingsDir(),
       });
       await autoRecorder.start();
       console.log(
@@ -546,9 +551,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     let recorder: SessionRecorder | null = null;
 
     try {
-      session = options.openBrowserSession
-        ? await options.openBrowserSession()
-        : await openGameBrowserSession();
+      session = await openBrowserSession();
       activeSessionIsEmbedded = Boolean(session.isEmbedded);
 
       const currentUrl = session.page.url();
@@ -559,9 +562,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         workflow: body.workflow,
         character: body.character,
         startUrl: alreadyOnGame ? currentUrl : GAME_LOBBY_URL,
-        ...(options.dataDir !== undefined
-          ? { recordingsDir: path.join(options.dataDir, "recordings") }
-          : {}),
+        ...resolveRecordingsDir(),
       });
 
       await recorder.start();

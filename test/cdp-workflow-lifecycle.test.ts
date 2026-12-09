@@ -22,6 +22,11 @@ import {
 } from "../src/core/constants.js";
 import type { SingleRunResult, Workflow } from "../src/core/domain.js";
 import { updateUserSettings } from "../src/core/user-settings.js";
+import {
+  parseDevToolsActivePort,
+  resolveCdpEndpoint,
+  resolveCdpPortSwitch,
+} from "../src/desktop/cdp-config.js";
 import { createUiApp, type UiApp } from "../src/ui/server.js";
 
 function fakePage(url: string): Page {
@@ -552,6 +557,80 @@ describe("Ticket 02: Electron main local CDP configuration", () => {
       /appendSwitch\(\s*["']remote-debugging-address["']\s*,\s*["']127\.0\.0\.1["']\s*\)/,
     );
     assert.match(mainSource, /process\.env\.GCW_CDP_ENDPOINT\s*=/);
+    assert.doesNotMatch(
+      mainSource,
+      /\b9229\b/,
+      "must not hardcode Node.js inspector port 9229 for Electron CDP",
+    );
+  });
+
+  it("uses ephemeral port 0 by default and respects valid explicit GCW_CDP_PORT", () => {
+    assert.equal(resolveCdpPortSwitch(undefined), 0);
+    assert.equal(resolveCdpPortSwitch(""), 0);
+    assert.equal(resolveCdpPortSwitch("not-a-port"), 0);
+    assert.equal(resolveCdpPortSwitch("0"), 0);
+    assert.equal(resolveCdpPortSwitch("70000"), 0);
+    assert.equal(resolveCdpPortSwitch("9333"), 9333);
+    assert.equal(resolveCdpPortSwitch(" 9444 "), 9444);
+  });
+
+  it("parses Chromium DevToolsActivePort contents safely", () => {
+    assert.equal(
+      parseDevToolsActivePort("54321\n/devtools/browser/abc-123\n"),
+      54321,
+    );
+    assert.equal(parseDevToolsActivePort("  41234\r\n/devtools/browser/x"), 41234);
+    assert.equal(parseDevToolsActivePort(""), null);
+    assert.equal(parseDevToolsActivePort("0\n/devtools/browser/x"), null);
+    assert.equal(parseDevToolsActivePort("70000\n/devtools/browser/x"), null);
+    assert.equal(parseDevToolsActivePort("invalid\n/devtools/browser/x"), null);
+  });
+
+  it("resolves CDP endpoint from explicit port or DevToolsActivePort in userDataDir", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-cdp-port-"));
+    try {
+      const explicit = await resolveCdpEndpoint({
+        explicitPort: 9333,
+        userDataDir: tempDir,
+      });
+      assert.equal(explicit, "http://127.0.0.1:9333");
+
+      // Simulate Chromium writing DevToolsActivePort slightly after startup
+      setTimeout(() => {
+        void fs.writeFile(
+          path.join(tempDir, "DevToolsActivePort"),
+          "58123\n/devtools/browser/test-id\n",
+          "utf-8",
+        );
+      }, 30);
+
+      const ephemeral = await resolveCdpEndpoint({
+        explicitPort: 0,
+        userDataDir: tempDir,
+        timeoutMs: 1_000,
+        pollIntervalMs: 15,
+      });
+      assert.equal(ephemeral, "http://127.0.0.1:58123");
+
+      // Missing DevToolsActivePort rejects with a clear timeout error
+      const emptyDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-cdp-empty-"));
+      try {
+        await assert.rejects(
+          () =>
+            resolveCdpEndpoint({
+              explicitPort: 0,
+              userDataDir: emptyDir,
+              timeoutMs: 60,
+              pollIntervalMs: 15,
+            }),
+          /DevToolsActivePort/,
+        );
+      } finally {
+        await fs.rm(emptyDir, { recursive: true, force: true });
+      }
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 });
 

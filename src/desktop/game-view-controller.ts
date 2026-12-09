@@ -35,26 +35,17 @@ export class GameViewController {
   setStageBounds(container: StageRect): EmbeddedStageLayout {
     const layout = computeEmbeddedStageBounds(container, this.logicalViewport);
     this.lastLayout = layout;
-
-    if (layout.isEmpty) {
-      this.view.setVisible(false);
-      return layout;
-    }
-
-    if (this.requestedVisible) {
-      this.view.setBounds(layout.bounds);
-      this.view.setZoomFactor(layout.zoomFactor);
-      this.view.setVisible(true);
-    } else {
-      this.view.setVisible(false);
-    }
-
+    this.applyCurrentBounds();
     return layout;
   }
 
   setVisible(visible: boolean): void {
     this.requestedVisible = visible;
-    if (!visible || !this.lastLayout || this.lastLayout.isEmpty) {
+    this.applyCurrentBounds();
+  }
+
+  private applyCurrentBounds(): void {
+    if (!this.requestedVisible || !this.lastLayout || this.lastLayout.isEmpty) {
       this.view.setVisible(false);
       return;
     }

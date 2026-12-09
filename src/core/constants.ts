@@ -1,6 +1,7 @@
 import path from "node:path";
 
 export const GAME_LOBBY_URL = "https://game.grandchaseweb.com.br/lobby.html";
+export const GAME_ORIGIN = new URL(GAME_LOBBY_URL).origin;
 export const GAME_MATCH_URL_FRAGMENT = "/game.html";
 export const GAME_LOBBY_URL_FRAGMENT = "/lobby.html";
 

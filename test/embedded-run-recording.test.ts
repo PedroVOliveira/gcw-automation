@@ -307,6 +307,171 @@ describe("Ticket 06: SessionRecorder on always-open embedded WebContentsView", (
       await fs.rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("routes browser events to the active SessionRecorder across two separate CDP BrowserContext instances sharing the same page runtime", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-t06-cdp-rebind-"));
+
+    try {
+      // Simulate a single always-open Chromium WebContentsView runtime shared by two
+      // sequential Playwright connectOverCDP() connections (each yielding a new BrowserContext).
+      const listeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
+      const sharedWindow: Record<string, unknown> = {
+        addEventListener: (
+          type: string,
+          handler: (event: Record<string, unknown>) => void,
+        ) => {
+          const list = listeners.get(type) ?? [];
+          list.push(handler);
+          listeners.set(type, list);
+        },
+      };
+
+      const dispatchWindowEvent = (type: string, event: Record<string, unknown>) => {
+        for (const handler of listeners.get(type) ?? []) {
+          handler(event);
+        }
+      };
+
+      const createCdpConnection = () => {
+        const emitter = new EventEmitter();
+        const mainFrame = { url: () => GAME_LOBBY_URL };
+        const context = {
+          tracing: {
+            start: async () => {},
+            stop: async (opts?: { path?: string }) => {
+              if (opts?.path) {
+                await fs.writeFile(opts.path, Buffer.from("fake-trace"));
+              }
+            },
+          },
+          exposeBinding: async (
+            name: string,
+            callback: (source: unknown, message: unknown) => unknown,
+          ) => {
+            if (typeof sharedWindow[name] === "function") {
+              throw new Error(`Function "${name}" has been already registered`);
+            }
+            sharedWindow[name] = (message: unknown) =>
+              Promise.resolve(callback({}, message));
+          },
+          addInitScript: async () => {},
+          close: async () => {},
+        } as unknown as BrowserContext;
+
+        const page = {
+          url: () => GAME_LOBBY_URL,
+          isClosed: () => false,
+          mainFrame: () => mainFrame,
+          on: (event: string, listener: (...args: unknown[]) => void) => {
+            emitter.on(event, listener);
+            return page;
+          },
+          off: (event: string, listener: (...args: unknown[]) => void) => {
+            emitter.off(event, listener);
+            return page;
+          },
+          once: (event: string, listener: (...args: unknown[]) => void) => {
+            emitter.once(event, listener);
+            return page;
+          },
+          evaluate: async (fnOrScript: unknown, arg?: unknown) => {
+            if (typeof fnOrScript === "string") {
+              // Execute the telemetry script against our shared window runtime
+              const runner = new Function("window", "Element", fnOrScript);
+              runner(sharedWindow, class FakeElement {});
+              return undefined;
+            }
+            if (typeof fnOrScript === "function") {
+              // Handle stop() cleanup or DOM snapshot evaluation
+              const fnSrc = fnOrScript.toString();
+              if (fnSrc.includes("__gcwActiveRecordBinding")) {
+                const cleanupRunner = new Function(
+                  "window",
+                  "arg",
+                  `return (${fnSrc})(arg);`,
+                );
+                return cleanupRunner(sharedWindow, arg);
+              }
+            }
+            return {
+              url: GAME_LOBBY_URL,
+              title: "Grand Chase Web",
+              canvases: [],
+              interactiveCount: 0,
+              interactive: [],
+            };
+          },
+          screenshot: async (opts?: { path?: string }) => {
+            if (opts?.path) {
+              await fs.writeFile(opts.path, Buffer.from("fake-png"));
+            }
+            return Buffer.from("fake-png");
+          },
+          close: async () => {},
+        } as unknown as Page;
+
+        return { context, page };
+      };
+
+      // First CDP connection & recording
+      const conn1 = createCdpConnection();
+      const recorder1 = new SessionRecorder(conn1.context, conn1.page, {
+        workflow: "berkas",
+        character: "lass",
+        startUrl: GAME_LOBBY_URL,
+        screenshotIntervalMs: 60_000,
+        recordingsDir: tempDir,
+      });
+
+      await recorder1.start();
+      dispatchWindowEvent("keydown", { repeat: false, key: "a", code: "KeyA", target: null });
+      await recorder1.stop();
+
+      // Events fired while idle between recordings must not be recorded by either recorder
+      dispatchWindowEvent("keydown", { repeat: false, key: "q", code: "KeyQ", target: null });
+
+      await new Promise((r) => setTimeout(r, 2));
+
+      // Second fresh CDP connection (brand new BrowserContext on the SAME page runtime)
+      const conn2 = createCdpConnection();
+      const recorder2 = new SessionRecorder(conn2.context, conn2.page, {
+        workflow: "berkas",
+        character: "lass",
+        startUrl: GAME_LOBBY_URL,
+        screenshotIntervalMs: 60_000,
+        recordingsDir: tempDir,
+      });
+
+      await recorder2.start();
+      dispatchWindowEvent("keydown", { repeat: false, key: "b", code: "KeyB", target: null });
+      await recorder2.stop();
+
+      const events1 = await fs.readFile(
+        path.join(recorder1.getOutputDir(), "events.jsonl"),
+        "utf-8",
+      );
+      const events2 = await fs.readFile(
+        path.join(recorder2.getOutputDir(), "events.jsonl"),
+        "utf-8",
+      );
+
+      assert.match(events1, /KeyA/, "expected first recorder to receive KeyA");
+      assert.doesNotMatch(events1, /KeyQ|KeyB/);
+      assert.match(
+        events2,
+        /KeyB/,
+        "expected second recorder on fresh CDP BrowserContext to receive KeyB",
+      );
+      assert.doesNotMatch(events2, /KeyA|KeyQ/);
+      assert.equal(
+        listeners.get("keydown")?.length,
+        1,
+        "telemetry listeners should only be installed once on the page runtime",
+      );
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });
 
 async function dispatchRequest(
