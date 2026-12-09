@@ -15,6 +15,7 @@ import {
   WorkflowName,
 } from "../src/core/constants.js";
 import type { ExecutionPlan, ExecutionPlanItem } from "../src/core/domain.js";
+import { updateUserSettings } from "../src/core/user-settings.js";
 import {
   createUiApp,
   type UiApp,
@@ -75,6 +76,7 @@ describe("Ticket 02: Single Character selection in dashboard", () => {
 
   before(async () => {
     tempDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-single-char-"));
+    await updateUserSettings({ tutorialSeen: true }, tempDataDir);
     app = createUiApp({
       dataDir: tempDataDir,
       runAutomation: async (request) => {
