@@ -243,12 +243,12 @@
             <option value="calnat">Grande Explosão de Calnat (calnat)</option>
           </select>
 
-          <label class="field-label">Personagens (ordem da fila)</label>
-          <div id="charChips" class="chips"></div>
+          <label class="field-label" id="charChipsLabel">Personagem</label>
+          <div id="charChips" class="chips" role="radiogroup" aria-labelledby="charChipsLabel"></div>
 
           <div class="row">
             <div>
-              <label class="field-label">Repetições por boneco</label>
+              <label class="field-label">Repetições</label>
               <input id="maxRunsInput" type="number" min="1" max="999" value="2" />
             </div>
             <div>
@@ -350,7 +350,7 @@
         "trial-forest": false,
         calnat: true,
       };
-      const selectedChars = new Set(["lass"]);
+      let selectedChar = "lass";
 
       const workflowSelect = document.getElementById("workflowSelect");
       const difficultySelect = document.getElementById("difficultySelect");
@@ -375,15 +375,19 @@
       function renderChips() {
         charChipsEl.innerHTML = "";
         for (const id of ALL_CHARS) {
-          const el = document.createElement("div");
-          el.className = "chip" + (selectedChars.has(id) ? " active" : "");
+          const isSelected = selectedChar === id;
+          const el = document.createElement("button");
+          el.type = "button";
+          el.className = "chip" + (isSelected ? " active" : "");
+          el.dataset.characterId = id;
+          el.setAttribute("role", "radio");
+          el.setAttribute("aria-checked", String(isSelected));
           el.textContent = id.charAt(0).toUpperCase() + id.slice(1);
           el.onclick = () => {
-            if (selectedChars.has(id) && selectedChars.size > 1) {
-              selectedChars.delete(id);
-            } else {
-              selectedChars.add(id);
+            if (selectedChar === id) {
+              return;
             }
+            selectedChar = id;
             renderChips();
           };
           charChipsEl.appendChild(el);
@@ -454,7 +458,7 @@
       startBtn.onclick = async () => {
         const payload = {
           workflow: document.getElementById("workflowSelect").value,
-          characters: [...selectedChars],
+          characterId: selectedChar,
           maxRuns: Number(maxRunsInput.value) || 1,
           infinite: infiniteCheckbox.checked,
           retries: Number(retriesInput.value) || 2,
@@ -477,7 +481,7 @@
       recordBtn.onclick = async () => {
         const payload = {
           workflow: document.getElementById("workflowSelect").value,
-          character: [...selectedChars][0] || "lass",
+          character: selectedChar,
         };
         const res = await fetch("/api/record", {
           method: "POST",

@@ -26,9 +26,9 @@ const DASHBOARD_HTML_PATH = path.join(CURRENT_DIR, "dashboard.html");
 
 type ControllerMode = "idle" | "running" | "recording";
 
-interface StartRequestBody {
+export interface UiAutomationRequest {
   readonly workflow: WorkflowName;
-  readonly characters: readonly string[];
+  readonly characterId: string;
   readonly maxRuns: number;
   readonly infinite: boolean;
   readonly retries: number;
@@ -38,29 +38,44 @@ interface StartRequestBody {
   readonly keymap: KeymapPreset;
 }
 
+export interface UiServerOptions {
+  readonly runAutomation?: (request: UiAutomationRequest) => Promise<void>;
+}
+
+interface StartRequestBody {
+  readonly workflow: WorkflowName;
+  readonly characterId?: string;
+  readonly characters?: readonly string[];
+  readonly maxRuns: number;
+  readonly infinite: boolean;
+  readonly retries: number;
+  readonly stopOnFailure: boolean;
+  readonly recordTelemetry?: boolean;
+  readonly difficulty: DifficultyPreset;
+  readonly keymap: KeymapPreset;
+}
+
+function resolveSelectedCharacterId(body: StartRequestBody): string | null {
+  const candidate = body.characterId ?? body.characters?.[0];
+  const trimmed = candidate?.trim();
+  return trimmed ? trimmed : null;
+}
+
 interface RecordRequestBody {
   readonly workflow: string;
   readonly character: string;
 }
 
-const sseClients = new Set<ServerResponse>();
-let mode: ControllerMode = "idle";
-let aborted = false;
-let stopRecordingCallback: (() => Promise<void>) | null = null;
-
-function broadcast(payload: Record<string, unknown>): void {
-  const frame = `data: ${JSON.stringify(payload)}\n\n`;
-  for (const res of sseClients) {
-    res.write(frame);
-  }
-}
-
-function setMode(nextMode: ControllerMode): void {
-  mode = nextMode;
-  broadcast({ kind: "status", mode });
+export interface UiApp {
+  readonly handleRequest: (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) => Promise<void>;
+  readonly close: () => Promise<void>;
 }
 
 let consoleBridgeInstalled = false;
+const consoleBroadcasters = new Set<(payload: Record<string, unknown>) => void>();
 
 function installConsoleBridge(): void {
   if (consoleBridgeInstalled) {
@@ -72,17 +87,28 @@ function installConsoleBridge(): void {
   const originalWarn = console.warn.bind(console);
   const originalError = console.error.bind(console);
 
+  const emitLog = (level: string, args: readonly unknown[]): void => {
+    const payload = {
+      kind: "log",
+      level,
+      message: args.map(String).join(" "),
+    };
+    for (const broadcast of consoleBroadcasters) {
+      broadcast(payload);
+    }
+  };
+
   console.log = (...args: unknown[]): void => {
     originalLog(...args);
-    broadcast({ kind: "log", level: "info", message: args.map(String).join(" ") });
+    emitLog("info", args);
   };
   console.warn = (...args: unknown[]): void => {
     originalWarn(...args);
-    broadcast({ kind: "log", level: "warn", message: args.map(String).join(" ") });
+    emitLog("warn", args);
   };
   console.error = (...args: unknown[]): void => {
     originalError(...args);
-    broadcast({ kind: "log", level: "error", message: args.map(String).join(" ") });
+    emitLog("error", args);
   };
 }
 
@@ -131,200 +157,259 @@ async function listArtifacts(): Promise<
   }
 }
 
-async function startAutomation(body: StartRequestBody): Promise<void> {
-  aborted = false;
-  setMode("running");
+export function createUiApp(options: UiServerOptions = {}): UiApp {
+  const sseClients = new Set<ServerResponse>();
+  let mode: ControllerMode = "idle";
+  let aborted = false;
+  let stopRecordingCallback: (() => Promise<void>) | null = null;
 
-  const session = await launchPersistentGameBrowser();
-  const sensor = new StateSensor(session.page);
-  sensor.attach();
-
-  let autoRecorder: SessionRecorder | null = null;
-  if (body.recordTelemetry) {
-    autoRecorder = new SessionRecorder(session.context, session.page, {
-      workflow: `${body.workflow}-auto`,
-      character: body.characters[0] ?? "roster",
-      startUrl: GAME_LOBBY_URL,
-    });
-    await autoRecorder.start();
-    console.log(
-      `Telemetria da automacao sendo gravada em: ${autoRecorder.getOutputDir()}`,
-    );
-  }
-
-  try {
-    for (const characterId of body.characters) {
-      if (aborted) {
-        break;
-      }
-      const item: ExecutionPlanItem = {
-        characterId,
-        workflow: body.workflow,
-        stopCondition: body.infinite
-          ? { kind: StopConditionKind.UntilDepleted }
-          : {
-              kind: StopConditionKind.MaxRuns,
-              maxRuns: Math.max(1, body.maxRuns),
-            },
-        maxRetries: body.stopOnFailure ? 0 : Math.max(0, body.retries),
-        stopOnFailure: body.stopOnFailure,
-        difficulty: body.difficulty,
-      };
-      const summary = await runExecutionPlanItem(
-        session.context,
-        session.page,
-        sensor,
-        item,
-        body.keymap,
-        () => aborted,
-        {
-          disablePerRunTracing: Boolean(autoRecorder),
-          onEvent: (event: RunnerProgressEvent) => {
-            broadcast({ kind: "progress", ...event });
-          },
-        },
-      );
-      if (body.stopOnFailure && (summary.defeats > 0 || summary.failures > 0)) {
-        break;
-      }
+  const broadcast = (payload: Record<string, unknown>): void => {
+    const frame = `data: ${JSON.stringify(payload)}\n\n`;
+    for (const res of sseClients) {
+      res.write(frame);
     }
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`Erro na execucao: ${message}`);
-  } finally {
-    if (autoRecorder) {
-      const meta = await autoRecorder.stop();
-      console.log(
-        `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
-      );
-    }
-    await session.close();
-    setMode("idle");
-  }
-}
+  };
+  consoleBroadcasters.add(broadcast);
 
-async function startRecording(body: RecordRequestBody): Promise<void> {
-  aborted = false;
-  setMode("recording");
-
-  const session = await launchPersistentGameBrowser();
-  const recorder = new SessionRecorder(session.context, session.page, {
-    workflow: body.workflow,
-    character: body.character,
-    startUrl: GAME_LOBBY_URL,
-  });
-
-  await recorder.start();
-  console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
-
-  await session.page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
-  await recorder.captureDomSnapshot("initial");
-  await recorder.captureSnapshot("initial");
-
-  let finished = false;
-  const finish = async (): Promise<void> => {
-    if (finished) {
-      return;
-    }
-    finished = true;
-    stopRecordingCallback = null;
-    const metadata = await recorder.stop();
-    await session.close();
-    console.log(
-      `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
-    );
-    setMode("idle");
+  const setMode = (nextMode: ControllerMode): void => {
+    mode = nextMode;
+    broadcast({ kind: "status", mode });
   };
 
-  stopRecordingCallback = finish;
-  session.page.once("close", () => {
-    void finish();
-  });
-}
+  async function runDefaultAutomation(
+    request: UiAutomationRequest,
+  ): Promise<void> {
+    const session = await launchPersistentGameBrowser();
+    const sensor = new StateSensor(session.page);
+    sensor.attach();
 
-async function handleRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-): Promise<void> {
-  const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
+    let autoRecorder: SessionRecorder | null = null;
+    if (request.recordTelemetry) {
+      autoRecorder = new SessionRecorder(session.context, session.page, {
+        workflow: `${request.workflow}-auto`,
+        character: request.characterId,
+        startUrl: GAME_LOBBY_URL,
+      });
+      await autoRecorder.start();
+      console.log(
+        `Telemetria da automacao sendo gravada em: ${autoRecorder.getOutputDir()}`,
+      );
+    }
 
-  if (req.method === "GET" && url.pathname === "/") {
-    const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(html);
-    return;
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/events") {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-    sseClients.add(res);
-    res.write(`data: ${JSON.stringify({ kind: "status", mode })}\n\n`);
-    req.on("close", () => {
-      sseClients.delete(res);
-    });
-    return;
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/diagnostics") {
-    const artifacts = await listArtifacts();
-    sendJson(res, 200, { artifacts });
-    return;
-  }
-
-  if (req.method === "GET" && url.pathname === "/api/artifact-image") {
-    const dirName = path.basename(url.searchParams.get("dir") ?? "");
-    const imagePath = path.join(
-      PROJECT_PATHS.artifactsDir,
-      dirName,
-      "failure.png",
-    );
     try {
-      const data = await fs.readFile(imagePath);
-      res.writeHead(200, { "Content-Type": "image/png" });
-      res.end(data);
-    } catch {
-      sendJson(res, 404, { error: "Screenshot nao encontrado" });
+      if (!aborted) {
+        const item: ExecutionPlanItem = {
+          characterId: request.characterId,
+          workflow: request.workflow,
+          stopCondition: request.infinite
+            ? { kind: StopConditionKind.UntilDepleted }
+            : {
+                kind: StopConditionKind.MaxRuns,
+                maxRuns: Math.max(1, request.maxRuns),
+              },
+          maxRetries: request.stopOnFailure ? 0 : Math.max(0, request.retries),
+          stopOnFailure: request.stopOnFailure,
+          difficulty: request.difficulty,
+        };
+        await runExecutionPlanItem(
+          session.context,
+          session.page,
+          sensor,
+          item,
+          request.keymap,
+          () => aborted,
+          {
+            disablePerRunTracing: Boolean(autoRecorder),
+            onEvent: (event: RunnerProgressEvent) => {
+              broadcast({ kind: "progress", ...event });
+            },
+          },
+        );
+      }
+    } finally {
+      if (autoRecorder) {
+        const meta = await autoRecorder.stop();
+        console.log(
+          `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
+        );
+      }
+      await session.close();
     }
-    return;
   }
 
-  if (req.method === "POST" && url.pathname === "/api/start") {
-    if (mode !== "idle") {
-      sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+  async function startAutomation(
+    request: UiAutomationRequest,
+    runner: (request: UiAutomationRequest) => Promise<void>,
+  ): Promise<void> {
+    aborted = false;
+    setMode("running");
+
+    try {
+      await runner(request);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Erro na execucao: ${message}`);
+    } finally {
+      setMode("idle");
+    }
+  }
+
+  async function startRecording(body: RecordRequestBody): Promise<void> {
+    aborted = false;
+    setMode("recording");
+
+    const session = await launchPersistentGameBrowser();
+    const recorder = new SessionRecorder(session.context, session.page, {
+      workflow: body.workflow,
+      character: body.character,
+      startUrl: GAME_LOBBY_URL,
+    });
+
+    await recorder.start();
+    console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
+
+    await session.page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
+    await recorder.captureDomSnapshot("initial");
+    await recorder.captureSnapshot("initial");
+
+    let finished = false;
+    const finish = async (): Promise<void> => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      stopRecordingCallback = null;
+      const metadata = await recorder.stop();
+      await session.close();
+      console.log(
+        `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
+      );
+      setMode("idle");
+    };
+
+    stopRecordingCallback = finish;
+    session.page.once("close", () => {
+      void finish();
+    });
+  }
+
+  async function handleRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
+
+    if (req.method === "GET" && url.pathname === "/") {
+      const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
       return;
     }
-    const body = await readJsonBody<StartRequestBody>(req);
-    void startAutomation(body);
-    sendJson(res, 200, { ok: true });
-    return;
-  }
 
-  if (req.method === "POST" && url.pathname === "/api/record") {
-    if (mode !== "idle") {
-      sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+    if (req.method === "GET" && url.pathname === "/api/events") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      sseClients.add(res);
+      res.write(`data: ${JSON.stringify({ kind: "status", mode })}\n\n`);
+      req.on("close", () => {
+        sseClients.delete(res);
+      });
       return;
     }
-    const body = await readJsonBody<RecordRequestBody>(req);
-    void startRecording(body);
-    sendJson(res, 200, { ok: true });
-    return;
+
+    if (req.method === "GET" && url.pathname === "/api/diagnostics") {
+      const artifacts = await listArtifacts();
+      sendJson(res, 200, { artifacts });
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/artifact-image") {
+      const dirName = path.basename(url.searchParams.get("dir") ?? "");
+      const imagePath = path.join(
+        PROJECT_PATHS.artifactsDir,
+        dirName,
+        "failure.png",
+      );
+      try {
+        const data = await fs.readFile(imagePath);
+        res.writeHead(200, { "Content-Type": "image/png" });
+        res.end(data);
+      } catch {
+        sendJson(res, 404, { error: "Screenshot nao encontrado" });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/start") {
+      if (mode !== "idle") {
+        sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+        return;
+      }
+      const body = await readJsonBody<StartRequestBody>(req);
+      const characterId = resolveSelectedCharacterId(body);
+      if (!characterId) {
+        sendJson(res, 400, { error: "Selecione um Character valido." });
+        return;
+      }
+      const request: UiAutomationRequest = {
+        workflow: body.workflow,
+        characterId,
+        maxRuns: body.maxRuns,
+        infinite: body.infinite,
+        retries: body.retries,
+        stopOnFailure: body.stopOnFailure,
+        ...(body.recordTelemetry !== undefined
+          ? { recordTelemetry: body.recordTelemetry }
+          : {}),
+        difficulty: body.difficulty,
+        keymap: body.keymap,
+      };
+      const runner = options.runAutomation ?? runDefaultAutomation;
+      void startAutomation(request, runner);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/record") {
+      if (mode !== "idle") {
+        sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+        return;
+      }
+      const body = await readJsonBody<RecordRequestBody>(req);
+      void startRecording(body);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/stop") {
+      aborted = true;
+      console.log("Solicitacao de parada enviada pelo painel...");
+      if (stopRecordingCallback) {
+        void stopRecordingCallback();
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    sendJson(res, 404, { error: "Rota nao encontrada" });
   }
 
-  if (req.method === "POST" && url.pathname === "/api/stop") {
+  const close = async (): Promise<void> => {
     aborted = true;
-    console.log("Solicitacao de parada enviada pelo painel...");
+    consoleBroadcasters.delete(broadcast);
     if (stopRecordingCallback) {
-      void stopRecordingCallback();
+      await stopRecordingCallback().catch(() => {});
     }
-    sendJson(res, 200, { ok: true });
-    return;
-  }
+    for (const client of sseClients) {
+      client.end();
+    }
+    sseClients.clear();
+  };
 
-  sendJson(res, 404, { error: "Rota nao encontrada" });
+  return { handleRequest, close };
 }
 
 export interface RunningUiServer {
@@ -335,11 +420,13 @@ export interface RunningUiServer {
 
 export async function startUiServer(
   port: number = UI_PORT,
+  options: UiServerOptions = {},
 ): Promise<RunningUiServer> {
   installConsoleBridge();
+  const app = createUiApp(options);
 
   const server = http.createServer((req, res) => {
-    void handleRequest(req, res).catch((error: unknown) => {
+    void app.handleRequest(req, res).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       sendJson(res, 500, { error: message });
     });
@@ -356,14 +443,7 @@ export async function startUiServer(
   const url = `http://${UI_HOST}:${actualPort}`;
 
   const close = async (): Promise<void> => {
-    aborted = true;
-    if (stopRecordingCallback) {
-      await stopRecordingCallback().catch(() => {});
-    }
-    for (const client of sseClients) {
-      client.end();
-    }
-    sseClients.clear();
+    await app.close();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
