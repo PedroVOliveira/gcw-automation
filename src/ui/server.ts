@@ -459,7 +459,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           console.log(
             `Aplicando ajustes de execucao (${nextRequest.workflow} · ${nextRequest.characterId}) sem retornar ao lobby...`,
           );
-          skipInitialPrepareRoom = true;
+          skipInitialPrepareRoom =
+            summary.defeats === 0 && summary.failures === 0;
         }
 
         currentRequest = nextRequest;
@@ -591,11 +592,6 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       return;
     }
 
-    if (req.method === "GET" && url.pathname === "/api/config") {
-      sendJson(res, 200, { isDevMode });
-      return;
-    }
-
     if (req.method === "GET" && url.pathname === "/api/events") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
@@ -702,13 +698,6 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         setMode("running");
         console.log("Retomando automacao a partir do lobby...");
         resolvePauseWaiter(pendingConfig !== null ? "reconfigure" : "continue");
-        sendJson(res, 200, { ok: true, mode });
-        return;
-      }
-      if (mode === "pausing") {
-        pauseRequested = false;
-        setMode("running");
-        console.log("Pausa cancelada; continuando execucao...");
         sendJson(res, 200, { ok: true, mode });
         return;
       }

@@ -124,7 +124,7 @@ describe("Ticket 02: Single Character selection in dashboard", () => {
       await page.goto("http://gcw.local/", { waitUntil: "domcontentloaded" });
 
       const labelText = await page
-        .locator("#charChipsLabel")
+        .locator("#characterChipsLabel")
         .textContent();
       assert.ok(labelText, "Expected character selection label to exist");
       assert.doesNotMatch(

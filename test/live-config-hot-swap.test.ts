@@ -736,6 +736,72 @@ describe("Ticket 05: Live config hot-swap (POST /api/apply-config)", () => {
     }
   });
 
+  it("applies pendingConfig after a failed run when retries remain instead of retrying with stale config", async () => {
+    const dataDir = await createTempDataDir();
+    const harness = createHotSwapHarness();
+    const app = createUiApp({
+      dataDir,
+      isPackaged: true,
+      createSession: harness.createSession,
+    });
+    const sse = await openSseStream(app);
+
+    try {
+      const startRes = await dispatchRequest(app, "POST", "/api/start", {
+        ...BASE_START_BODY,
+        maxRuns: 2,
+        retries: 2,
+        stopOnFailure: false,
+      });
+      assert.equal(startRes.status, 200);
+
+      const run1 = await harness.waitForNextRun();
+      assert.equal(run1.workflow, WorkflowName.Berkas);
+      assert.equal(run1.characterId, "lass");
+
+      // Queue new config while run 1 is in progress
+      const applyRes = await dispatchRequest(app, "POST", "/api/apply-config", {
+        ...BASE_START_BODY,
+        workflow: WorkflowName.Altar,
+        characterId: "elesis",
+        difficulty: DifficultyPreset.Master,
+        maxRuns: 1,
+        retries: 0,
+      });
+      assert.equal(applyRes.status, 200);
+
+      // Fail run 1 (with retries still remaining) -> should hot-swap instead of retrying stale config
+      run1.finish({
+        outcome: RunOutcome.Failed,
+        durationMs: 120,
+        reason: "simulated combat failure",
+      });
+
+      const run2 = await harness.waitForNextRun();
+      assert.equal(run2.workflow, WorkflowName.Altar);
+      assert.equal(run2.characterId, "elesis");
+      assert.equal(run2.difficulty, DifficultyPreset.Master);
+      assert.equal(harness.getState().sessionOpenCount, 1);
+      assert.equal(harness.getState().browserClosed, false);
+      assert.deepEqual(harness.getState().gotoUrls, [GAME_LOBBY_URL]);
+
+      const afterRun2Mark = sse.mark();
+      run2.finish({ outcome: RunOutcome.Victory, durationMs: 150 });
+      await sse.waitForEvent(
+        (ev) => ev.kind === "status" && ev.mode === "idle",
+        afterRun2Mark,
+      );
+
+      assert.equal(harness.getState().sessionOpenCount, 1);
+      assert.equal(harness.getState().browserClosed, true);
+      assert.equal(harness.getState().startedRuns, 2);
+    } finally {
+      sse.disconnect();
+      await app.close();
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("exposes Aplicar alterações button and live hot-swap feedback in dashboard HTML", async () => {
     const app = createUiApp({ isPackaged: true });
 
