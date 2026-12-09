@@ -479,8 +479,8 @@
             <option value="calnat">Grande Explosão de Calnat (calnat)</option>
           </select>
 
-          <label class="field-label" id="charChipsLabel">Personagem</label>
-          <div id="charChips" class="chips" role="radiogroup" aria-labelledby="charChipsLabel"></div>
+          <label class="field-label" id="characterChipsLabel">Personagem</label>
+          <div id="charChips" class="chips" role="radiogroup" aria-labelledby="characterChipsLabel"></div>
 
           <div class="row">
             <div>
@@ -663,7 +663,7 @@
         "trial-forest": false,
         calnat: true,
       };
-      let selectedChar = "lass";
+      let selectedCharacterId = "lass";
       let defaultKeybindings = {
         left: "ArrowLeft",
         right: "ArrowRight",
@@ -850,7 +850,7 @@
       function renderChips() {
         charChipsEl.innerHTML = "";
         for (const id of ALL_CHARS) {
-          const isSelected = selectedChar === id;
+          const isSelected = selectedCharacterId === id;
           const el = document.createElement("button");
           el.type = "button";
           el.className = "chip" + (isSelected ? " active" : "");
@@ -859,10 +859,10 @@
           el.setAttribute("aria-checked", String(isSelected));
           el.textContent = id.charAt(0).toUpperCase() + id.slice(1);
           el.onclick = () => {
-            if (selectedChar === id) {
+            if (selectedCharacterId === id) {
               return;
             }
-            selectedChar = id;
+            selectedCharacterId = id;
             renderChips();
             handleConfigChanged();
           };
@@ -933,7 +933,7 @@
       function getCurrentFormConfig() {
         return {
           workflow: workflowSelect.value,
-          characterId: selectedChar,
+          characterId: selectedCharacterId,
           difficulty: difficultySelect.value,
           maxRuns: Math.max(1, Number.parseInt(maxRunsInput.value, 10) || 1),
           retries: Math.max(0, Number.parseInt(retriesInput.value, 10) || 0),
@@ -992,23 +992,6 @@
         isDevMode = Boolean(devMode);
         for (const el of document.querySelectorAll('[data-dev-only="true"]')) {
           el.hidden = !isDevMode;
-        }
-      }
-
-      async function loadConfig() {
-        try {
-          const res = await fetch("/api/config");
-          if (!res.ok) {
-            applyDevMode(false);
-            return;
-          }
-          const data = await res.json();
-          applyDevMode(Boolean(data.isDevMode));
-          if (isDevMode) {
-            void loadDiagnostics();
-          }
-        } catch {
-          applyDevMode(false);
         }
       }
 
@@ -1098,16 +1081,7 @@
         if (!settingsLoaded) {
           return;
         }
-        const payload = {
-          keybindings: { ...currentKeybindings },
-          workflow: workflowSelect.value,
-          characterId: selectedChar,
-          difficulty: difficultySelect.value,
-          maxRuns: Math.max(1, Number.parseInt(maxRunsInput.value, 10) || 1),
-          retries: Math.max(0, Number.parseInt(retriesInput.value, 10) || 0),
-          infinite: infiniteCheckbox.checked,
-          stopOnFailure: stopOnFailureCheckbox.checked,
-        };
+        const payload = getCurrentFormConfig();
         try {
           const res = await fetch("/api/settings", {
             method: "PUT",
@@ -1127,9 +1101,14 @@
         try {
           const res = await fetch("/api/settings");
           if (!res.ok) {
+            applyDevMode(false);
             return;
           }
           const data = await res.json();
+          applyDevMode(Boolean(data.isDevMode));
+          if (isDevMode) {
+            void loadDiagnostics();
+          }
           if (data.defaults && data.defaults.keybindings) {
             defaultKeybindings = { ...data.defaults.keybindings };
           }
@@ -1142,7 +1121,7 @@
               workflowSelect.value = s.workflow;
             }
             if (s.characterId && ALL_CHARS.includes(s.characterId)) {
-              selectedChar = s.characterId;
+              selectedCharacterId = s.characterId;
             }
             syncDifficultyOptions();
             if (s.difficulty) {
@@ -1162,6 +1141,7 @@
             tutorialSeen = Boolean(s.tutorialSeen);
           }
         } catch {
+          applyDevMode(false);
           appendLog("warn", "Não foi possível carregar UserSettings; usando padrão.");
         } finally {
           settingsLoaded = true;
@@ -1346,7 +1326,7 @@
       recordBtn.onclick = async () => {
         const payload = {
           workflow: document.getElementById("workflowSelect").value,
-          character: selectedChar,
+          character: selectedCharacterId,
         };
         const res = await fetch("/api/record", {
           method: "POST",
@@ -1430,7 +1410,6 @@
       renderChips();
       renderKeybindings();
       syncDifficultyOptions();
-      void loadConfig();
       void loadSettings();
     </script>
   </body>

@@ -53,6 +53,26 @@ export interface RunnerCallbacks {
   readonly onRunBoundary?: () => Promise<RunBoundaryAction>;
 }
 
+async function shouldBreakAtRunBoundary(
+  isAborted: () => boolean,
+  callbacks?: RunnerCallbacks,
+): Promise<boolean> {
+  if (isAborted() || callbacks?.shouldStopAfterRun?.()) {
+    return true;
+  }
+  if (callbacks?.onRunBoundary) {
+    const boundaryAction = await callbacks.onRunBoundary();
+    if (
+      boundaryAction === "stop" ||
+      boundaryAction === "reconfigure" ||
+      isAborted()
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isPackagedMode(): boolean {
   return process.env.GCW_PACKAGED === "1";
 }
@@ -196,21 +216,11 @@ export async function runExecutionPlanItem(
         failures,
         durationMs: result.durationMs,
       });
-      if (completedRuns >= targetRuns || isAborted()) {
+      if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
         break;
       }
-      if (callbacks?.shouldStopAfterRun?.()) {
+      if (completedRuns >= targetRuns) {
         break;
-      }
-      if (callbacks?.onRunBoundary) {
-        const boundaryAction = await callbacks.onRunBoundary();
-        if (
-          boundaryAction === "stop" ||
-          boundaryAction === "reconfigure" ||
-          isAborted()
-        ) {
-          break;
-        }
       }
       continue;
     }
@@ -274,15 +284,8 @@ export async function runExecutionPlanItem(
       break;
     }
 
-    if (isAborted() || callbacks?.shouldStopAfterRun?.()) {
+    if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
       break;
-    }
-
-    if (callbacks?.onRunBoundary) {
-      const boundaryAction = await callbacks.onRunBoundary();
-      if (boundaryAction === "stop" || isAborted()) {
-        break;
-      }
     }
 
     console.log(

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import fs from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { Readable } from "node:stream";
 import { describe, it } from "node:test";
 import type { BrowserContext, Page } from "playwright";
@@ -255,6 +258,7 @@ function createFakeSessionHarness() {
     } as unknown as BrowserContext;
 
     const page = {
+      goto: async () => null,
       screenshot: async () => Buffer.from([]),
     } as unknown as Page;
 
@@ -546,6 +550,131 @@ describe("Ticket 04: Run-boundary session control (Stop, Force Stop, Pause/Resum
     } finally {
       sse.disconnect();
       await app.close();
+    }
+  });
+
+  it("pauses on the final maxRuns run keeping the browser open, then closes cleanly on resume without new config", async () => {
+    const harness = createFakeSessionHarness();
+    const app = createUiApp({
+      isPackaged: true,
+      createSession: harness.createSession,
+    });
+    const sse = await openSseStream(app);
+
+    try {
+      await dispatchRequest(app, "POST", "/api/start", {
+        ...DEFAULT_START_BODY,
+        maxRuns: 1,
+      });
+
+      const run1 = await harness.waitForNextRun();
+
+      // Request pause during the final run -> pausing
+      const pauseRes = await dispatchRequest(app, "POST", "/api/pause");
+      assert.equal(pauseRes.status, 200);
+      await sse.waitForEvent(
+        (ev) => ev.kind === "status" && ev.mode === "pausing",
+      );
+
+      // Calling resume while still in pausing must return 409
+      const resumeWhilePausing = await dispatchRequest(
+        app,
+        "POST",
+        "/api/resume",
+      );
+      assert.equal(resumeWhilePausing.status, 409);
+
+      // Finish run 1 (the final run) -> must transition to paused keeping browser open
+      run1.finish({ outcome: RunOutcome.Victory, durationMs: 150 });
+      await sse.waitForEvent(
+        (ev) => ev.kind === "status" && ev.mode === "paused",
+      );
+
+      assert.equal(harness.getState().browserClosed, false);
+      assert.equal(harness.getState().startedRuns, 1);
+
+      // Resume with no new config -> target already reached, closes cleanly without starting run 2
+      const afterPausedMark = sse.mark();
+      const resumeRes = await dispatchRequest(app, "POST", "/api/resume");
+      assert.equal(resumeRes.status, 200);
+
+      await sse.waitForEvent(
+        (ev) => ev.kind === "status" && ev.mode === "idle",
+        afterPausedMark,
+      );
+
+      assert.equal(harness.getState().browserClosed, true);
+      assert.equal(harness.getState().closeCount, 1);
+      assert.equal(harness.getState().startedRuns, 1);
+    } finally {
+      sse.disconnect();
+      await app.close();
+    }
+  });
+
+  it("pauses on the final maxRuns run, applies new config while paused, and runs on resume", async () => {
+    const dataDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "gcw-session-final-pause-"),
+    );
+    const harness = createFakeSessionHarness();
+    const app = createUiApp({
+      dataDir,
+      isPackaged: true,
+      createSession: harness.createSession,
+    });
+    const sse = await openSseStream(app);
+
+    try {
+      await dispatchRequest(app, "POST", "/api/start", {
+        ...DEFAULT_START_BODY,
+        maxRuns: 1,
+      });
+
+      const run1 = await harness.waitForNextRun();
+
+      await dispatchRequest(app, "POST", "/api/pause");
+      await sse.waitForEvent(
+        (ev) => ev.kind === "status" && ev.mode === "pausing",
+      );
+
+      run1.finish({ outcome: RunOutcome.Victory, durationMs: 150 });
+      await sse.waitForEvent(
+        (ev) => ev.kind === "status" && ev.mode === "paused",
+      );
+      assert.equal(harness.getState().browserClosed, false);
+
+      // Apply new config increasing maxRuns to 2 while paused
+      const applyRes = await dispatchRequest(app, "POST", "/api/apply-config", {
+        ...DEFAULT_START_BODY,
+        maxRuns: 2,
+      });
+      assert.equal(applyRes.status, 200);
+      assert.equal(harness.getState().browserClosed, false);
+      assert.equal(harness.getState().startedRuns, 1);
+
+      // Resume -> applies new config and starts run 2 in the same browser
+      const resumeRes = await dispatchRequest(app, "POST", "/api/resume");
+      assert.equal(resumeRes.status, 200);
+
+      const run2 = await harness.waitForNextRun();
+      assert.equal(run2.runNumber, 2);
+      assert.equal(harness.getState().sessionOpenCount, 1);
+      assert.equal(harness.getState().browserClosed, false);
+
+      const afterRun2Mark = sse.mark();
+      run2.finish({ outcome: RunOutcome.Victory, durationMs: 120 });
+      await sse.waitForEvent(
+        (ev) => ev.kind === "status" && ev.mode === "idle",
+        afterRun2Mark,
+      );
+
+      assert.equal(harness.getState().browserClosed, true);
+      assert.equal(harness.getState().closeCount, 1);
+      assert.equal(harness.getState().startedRuns, 2);
+    } finally {
+      sse.disconnect();
+      await app.close();
+      await fs.rm(dataDir, { recursive: true, force: true });
     }
   });
 
