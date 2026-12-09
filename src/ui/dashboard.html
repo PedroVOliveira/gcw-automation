@@ -38,6 +38,26 @@
         font-size: 18px;
         letter-spacing: 0.3px;
       }
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .btn-header {
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: #21262d;
+        color: var(--text);
+        cursor: pointer;
+        transition: 0.15s;
+      }
+      .btn-header:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
       .badge {
         display: inline-flex;
         align-items: center;
@@ -313,14 +333,135 @@
       [hidden] {
         display: none !important;
       }
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(1, 4, 9, 0.78);
+        backdrop-filter: blur(2px);
+      }
+      .modal-dialog {
+        width: 100%;
+        max-width: 560px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+      }
+      .modal-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 18px 20px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .modal-step-indicator {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.7px;
+        color: var(--accent);
+        margin-bottom: 4px;
+      }
+      .modal-title {
+        margin: 0;
+        font-size: 18px;
+        color: var(--text);
+      }
+      .modal-close {
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        color: var(--muted);
+        font-size: 22px;
+        line-height: 1;
+        padding: 2px 8px;
+        cursor: pointer;
+        transition: 0.15s;
+      }
+      .modal-close:hover {
+        color: var(--text);
+        border-color: var(--border);
+        background: var(--bg);
+      }
+      .modal-dots {
+        display: flex;
+        gap: 6px;
+        padding: 12px 20px 0;
+      }
+      .modal-dot {
+        flex: 1;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--border);
+        transition: background 0.15s;
+      }
+      .modal-dot.active {
+        background: var(--accent);
+      }
+      .modal-dot.done {
+        background: rgba(245, 158, 11, 0.45);
+      }
+      .modal-body {
+        padding: 16px 20px 20px;
+        font-size: 14px;
+        color: var(--text);
+      }
+      .modal-body p {
+        margin: 0 0 12px;
+        color: var(--text);
+      }
+      .modal-body ul {
+        margin: 0;
+        padding-left: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .modal-body li {
+        color: var(--muted);
+      }
+      .modal-body li strong {
+        color: var(--text);
+      }
+      .modal-body kbd {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 4px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+      .modal-footer {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 14px 20px;
+        border-top: 1px solid var(--border);
+        background: rgba(13, 17, 23, 0.5);
+      }
+      .modal-footer button.btn {
+        flex: 0 1 160px;
+      }
     </style>
   </head>
   <body>
     <header>
       <h1>GCW Automation · Painel de Controle & Diagnóstico</h1>
-      <div class="badge">
-        <span id="statusDot" class="dot"></span>
-        <span id="statusText">Ocioso</span>
+      <div class="header-actions">
+        <button id="tutorialBtn" type="button" class="btn-header">Como usar</button>
+        <div class="badge">
+          <span id="statusDot" class="dot"></span>
+          <span id="statusText">Ocioso</span>
+        </div>
       </div>
     </header>
 
@@ -475,6 +616,44 @@
       </div>
     </div>
 
+    <div
+      id="tutorialModal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tutorialModalTitle"
+      hidden
+    >
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div>
+            <div id="tutorialStepIndicator" class="modal-step-indicator">
+              Passo 1 de 5
+            </div>
+            <h2 id="tutorialModalTitle" class="modal-title"></h2>
+          </div>
+          <button
+            id="tutorialCloseBtn"
+            type="button"
+            class="modal-close"
+            aria-label="Fechar tutorial"
+          >
+            &times;
+          </button>
+        </div>
+        <div id="tutorialStepDots" class="modal-dots" aria-hidden="true"></div>
+        <div id="tutorialModalBody" class="modal-body"></div>
+        <div class="modal-footer">
+          <button id="tutorialPrevBtn" type="button" class="btn secondary">
+            Anterior
+          </button>
+          <button id="tutorialNextBtn" type="button" class="btn primary">
+            Próximo
+          </button>
+        </div>
+      </div>
+    </div>
+
     <script>
       const ALL_CHARS = ["elesis", "lire", "arme", "lass", "ryan", "ronan"];
       const WORKFLOW_SUPPORTS_MASTER = {
@@ -498,6 +677,8 @@
       let currentKeybindings = { ...defaultKeybindings };
       let capturingField = null;
       let settingsLoaded = false;
+      let tutorialSeen = true;
+      let tutorialStepIndex = 0;
       let isDevMode = false;
       let currentMode = "idle";
       let appliedConfigJson = null;
@@ -530,6 +711,141 @@
       const statVictories = document.getElementById("statVictories");
       const statDefeats = document.getElementById("statDefeats");
       const statFailures = document.getElementById("statFailures");
+      const tutorialBtn = document.getElementById("tutorialBtn");
+      const tutorialModal = document.getElementById("tutorialModal");
+      const tutorialStepIndicator = document.getElementById("tutorialStepIndicator");
+      const tutorialModalTitle = document.getElementById("tutorialModalTitle");
+      const tutorialStepDots = document.getElementById("tutorialStepDots");
+      const tutorialModalBody = document.getElementById("tutorialModalBody");
+      const tutorialCloseBtn = document.getElementById("tutorialCloseBtn");
+      const tutorialPrevBtn = document.getElementById("tutorialPrevBtn");
+      const tutorialNextBtn = document.getElementById("tutorialNextBtn");
+
+      const TUTORIAL_STEPS = [
+        {
+          title: "Login inicial",
+          bodyHtml: `
+            <p>Ao iniciar pela primeira vez, o navegador do jogo abre automaticamente no lobby para você entrar na sua conta.</p>
+            <ul>
+              <li><strong>Sessão persistente:</strong> seu login fica salvo no perfil isolado do aplicativo, sem precisar autenticar toda vez.</li>
+              <li><strong>Primeiro acesso:</strong> faça login normalmente na janela do jogo; a automação assume assim que o lobby estiver pronto.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Configurar execução",
+          bodyHtml: `
+            <p>Defina exatamente o que deseja farmar no painel lateral esquerdo antes de clicar em <strong>Iniciar Automação</strong>:</p>
+            <ul>
+              <li><strong>Mapa / Workflow:</strong> selecione a missão ou dungeon desejada.</li>
+              <li><strong>Character único:</strong> clique no chip do personagem para selecioná-lo exclusivamente.</li>
+              <li><strong>Dificuldade e repetições:</strong> escolha a dificuldade e o total de runs, ou marque <strong>Rodar infinito</strong>.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Teclas (Keybindings)",
+          bodyHtml: `
+            <p>Configure suas teclas de movimento e poções para coincidir com o layout da sua conta:</p>
+            <ul>
+              <li><strong>Padrão pronto para uso:</strong> setas (<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>) para movimento, <kbd>Q</kbd> para Poção HP e <kbd>W</kbd> para Poção MP.</li>
+              <li><strong>Captura personalizada:</strong> clique em qualquer botão de tecla e pressione a tecla desejada (<kbd>Esc</kbd> cancela).</li>
+              <li><strong>Poções opcionais e reset:</strong> ative/desative cada poção individualmente ou use <strong>Restaurar padrão</strong>. Tudo é salvo automaticamente em <strong>UserSettings</strong>.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Controle durante a gameplay",
+          bodyHtml: `
+            <p>Gerencie a execução com segurança sem perder o progresso da fase atual:</p>
+            <ul>
+              <li><strong>Pausar / Retomar:</strong> termina a fase atual e aguarda no lobby sem fechar o jogo para você mexer na conta livremente.</li>
+              <li><strong>Aplicar alterações:</strong> troque Mapa (Workflow), Character, dificuldade, repetições ou Keybindings com o jogo aberto (rodando ou pausado) sem reiniciar o navegador.</li>
+              <li><strong>Parar:</strong> conclui a fase atual antes de fechar o navegador. Um 2º clique ativa <strong>Forçar parada agora</strong> para encerrar imediatamente em emergências.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Boas práticas",
+          bodyHtml: `
+            <p>Alguns cuidados simples garantem execuções estáveis do início ao fim:</p>
+            <ul>
+              <li><strong>Não minimize a janela do jogo:</strong> mantenha a janela visível, com foco e resolução padrão durante o farm.</li>
+              <li><strong>Fechamento automático:</strong> ao terminar todas as repetições configuradas, o navegador fecha sozinho para liberar recursos.</li>
+              <li><strong>Sempre à mão:</strong> você pode reabrir este guia a qualquer momento clicando no botão <strong>Como usar</strong> no cabeçalho.</li>
+            </ul>
+          `,
+        },
+      ];
+
+      function isTutorialOpen() {
+        return !tutorialModal.hidden;
+      }
+
+      function renderTutorialStep() {
+        const total = TUTORIAL_STEPS.length;
+        const step = TUTORIAL_STEPS[tutorialStepIndex] || TUTORIAL_STEPS[0];
+        tutorialStepIndicator.textContent = `Passo ${tutorialStepIndex + 1} de ${total}`;
+        tutorialModalTitle.textContent = step.title;
+        tutorialModalBody.innerHTML = step.bodyHtml;
+        tutorialPrevBtn.disabled = tutorialStepIndex === 0;
+        tutorialNextBtn.textContent =
+          tutorialStepIndex === total - 1 ? "Concluir" : "Próximo";
+
+        tutorialStepDots.innerHTML = "";
+        for (let i = 0; i < total; i += 1) {
+          const dot = document.createElement("span");
+          dot.className =
+            "modal-dot" +
+            (i === tutorialStepIndex
+              ? " active"
+              : i < tutorialStepIndex
+                ? " done"
+                : "");
+          tutorialStepDots.appendChild(dot);
+        }
+      }
+
+      function openTutorial(startIndex = 0) {
+        if (capturingField) {
+          capturingField = null;
+          renderKeybindings();
+        }
+        tutorialStepIndex = Math.max(
+          0,
+          Math.min(startIndex, TUTORIAL_STEPS.length - 1),
+        );
+        renderTutorialStep();
+        tutorialModal.hidden = false;
+        tutorialNextBtn.focus();
+      }
+
+      async function persistTutorialSeen() {
+        if (tutorialSeen) {
+          return;
+        }
+        tutorialSeen = true;
+        try {
+          const res = await fetch("/api/settings", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tutorialSeen: true }),
+          });
+          if (!res.ok) {
+            appendLog("warn", "Não foi possível salvar estado do tutorial.");
+          }
+        } catch {
+          appendLog("warn", "Erro de conexão ao salvar estado do tutorial.");
+        }
+      }
+
+      function closeTutorial() {
+        if (!isTutorialOpen()) {
+          return;
+        }
+        tutorialModal.hidden = true;
+        void persistTutorialSeen();
+      }
 
       function renderChips() {
         charChipsEl.innerHTML = "";
@@ -843,6 +1159,7 @@
             maxRunsInput.disabled = infiniteCheckbox.checked;
             stopOnFailureCheckbox.checked = Boolean(s.stopOnFailure);
             retriesInput.disabled = stopOnFailureCheckbox.checked;
+            tutorialSeen = Boolean(s.tutorialSeen);
           }
         } catch {
           appendLog("warn", "Não foi possível carregar UserSettings; usando padrão.");
@@ -850,6 +1167,9 @@
           settingsLoaded = true;
           renderChips();
           renderKeybindings();
+          if (!tutorialSeen) {
+            openTutorial(0);
+          }
         }
       }
 
@@ -890,6 +1210,43 @@
         if (capturingField) {
           capturingField = null;
           renderKeybindings();
+        }
+      });
+
+      tutorialBtn.onclick = () => {
+        openTutorial(0);
+      };
+
+      tutorialCloseBtn.onclick = () => {
+        closeTutorial();
+      };
+
+      tutorialModal.onclick = (event) => {
+        if (event.target === tutorialModal) {
+          closeTutorial();
+        }
+      };
+
+      tutorialPrevBtn.onclick = () => {
+        if (tutorialStepIndex > 0) {
+          tutorialStepIndex -= 1;
+          renderTutorialStep();
+        }
+      };
+
+      tutorialNextBtn.onclick = () => {
+        if (tutorialStepIndex < TUTORIAL_STEPS.length - 1) {
+          tutorialStepIndex += 1;
+          renderTutorialStep();
+        } else {
+          closeTutorial();
+        }
+      };
+
+      window.addEventListener("keydown", (event) => {
+        if (event.code === "Escape" && !capturingField && isTutorialOpen()) {
+          event.preventDefault();
+          closeTutorial();
         }
       });
 
