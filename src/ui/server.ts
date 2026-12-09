@@ -472,7 +472,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
         );
       }
-      await session.close();
+      await session.close().catch(() => {});
     }
   }
 
@@ -533,7 +533,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       finished = true;
       stopRecordingCallback = null;
       const metadata = await recorder.stop();
-      await session.close();
+      await session.close().catch(() => {});
       console.log(
         `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
       );

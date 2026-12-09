@@ -56,7 +56,14 @@ export async function launchPersistentGameBrowser(
       return;
     }
     closed = true;
-    await context.close();
+    const CLOSE_TIMEOUT_MS = 3_000;
+    await Promise.race([
+      context.close().catch(() => {}),
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
+        timer.unref();
+      }),
+    ]);
   };
 
   return { context, page, close };
