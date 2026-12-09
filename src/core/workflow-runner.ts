@@ -16,6 +16,7 @@ import type {
   Keybindings,
   RunSummary,
   SingleRunResult,
+  Workflow,
   WorkflowExecutionContext,
 } from "./domain.js";
 import { StateSensor } from "./state-sensor.js";
@@ -42,6 +43,12 @@ async function dumpFailureArtifacts(
 export interface RunnerCallbacks {
   readonly onEvent?: (event: RunnerProgressEvent) => void;
   readonly disablePerRunTracing?: boolean;
+  readonly disableFailureArtifacts?: boolean;
+  readonly workflowOverride?: Workflow;
+}
+
+function isPackagedMode(): boolean {
+  return process.env.GCW_PACKAGED === "1";
 }
 
 export interface RunnerProgressEvent {
@@ -68,7 +75,7 @@ export async function runExecutionPlanItem(
 ): Promise<RunSummary> {
   const startedAt = Date.now();
   const character = resolveCharacter(item.characterId, keymapOrBindings);
-  const workflow = resolveWorkflow(item.workflow);
+  const workflow = callbacks?.workflowOverride ?? resolveWorkflow(item.workflow);
 
   const ctx: WorkflowExecutionContext = {
     page,
@@ -119,7 +126,11 @@ export async function runExecutionPlanItem(
       failures,
     });
 
-    const usePerRunTracing = !(callbacks?.disablePerRunTracing ?? false);
+    const isPackaged = isPackagedMode();
+    const disableFailureArtifacts =
+      isPackaged || (callbacks?.disableFailureArtifacts ?? false);
+    const usePerRunTracing =
+      !isPackaged && !(callbacks?.disablePerRunTracing ?? false);
     if (usePerRunTracing) {
       await context.tracing.start({
         screenshots: true,
@@ -133,12 +144,16 @@ export async function runExecutionPlanItem(
       result = await workflow.executeRun(ctx);
     } catch (error: unknown) {
       if (isAborted()) {
-        await context.tracing.stop().catch(() => {});
+        if (usePerRunTracing) {
+          await context.tracing.stop().catch(() => {});
+        }
         console.log(`[Run ${runIndex}${totalLabel}] Interrompido pelo usuario.`);
         break;
       }
       if (await sensor.isMaintenanceOrUpdateActive()) {
-        await context.tracing.stop().catch(() => {});
+        if (usePerRunTracing) {
+          await context.tracing.stop().catch(() => {});
+        }
         await waitIfServerUpdating(ctx, workflow.name);
         if (!isAborted()) {
           await workflow.prepareRoom(ctx);
@@ -177,16 +192,25 @@ export async function runExecutionPlanItem(
     }
 
     if (result.outcome === RunOutcome.Aborted) {
-      await context.tracing.stop().catch(() => {});
+      if (usePerRunTracing) {
+        await context.tracing.stop().catch(() => {});
+      }
       console.log(`[Run ${runIndex}${totalLabel}] Abortado pelo usuario.`);
       break;
     }
 
-    const artifactDir = await dumpFailureArtifacts(
-      context,
-      page,
-      `${workflow.name}-${character.id}-run${runIndex}`,
-    );
+    let artifactDir: string | undefined;
+    if (disableFailureArtifacts) {
+      if (usePerRunTracing) {
+        await context.tracing.stop().catch(() => {});
+      }
+    } else {
+      artifactDir = await dumpFailureArtifacts(
+        context,
+        page,
+        `${workflow.name}-${character.id}-run${runIndex}`,
+      );
+    }
     consecutiveFailures += 1;
 
     if (result.outcome === RunOutcome.Defeat) {
@@ -196,7 +220,9 @@ export async function runExecutionPlanItem(
     }
 
     console.warn(
-      `[Run ${runIndex}${totalLabel}] ${result.outcome.toUpperCase()} (${result.reason ?? "sem detalhe"}). Evidencias em: ${artifactDir}`,
+      artifactDir
+        ? `[Run ${runIndex}${totalLabel}] ${result.outcome.toUpperCase()} (${result.reason ?? "sem detalhe"}). Evidencias em: ${artifactDir}`
+        : `[Run ${runIndex}${totalLabel}] ${result.outcome.toUpperCase()} (${result.reason ?? "sem detalhe"}).`,
     );
     callbacks?.onEvent?.({
       type: "run-failure",
@@ -207,7 +233,7 @@ export async function runExecutionPlanItem(
       defeats,
       failures,
       ...(result.reason !== undefined ? { reason: result.reason } : {}),
-      artifactDir,
+      ...(artifactDir !== undefined ? { artifactDir } : {}),
     });
 
     if (item.stopOnFailure) {

@@ -5,6 +5,7 @@ let mainWindow: BrowserWindow | null = null;
 
 async function createMainWindow(): Promise<void> {
   process.env.GCW_DATA_DIR = app.getPath("userData");
+  process.env.GCW_PACKAGED = app.isPackaged ? "1" : "0";
 
   const { startUiServer } = await import("../ui/server.js");
   const server = await startUiServer(0);

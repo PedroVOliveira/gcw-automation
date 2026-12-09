@@ -49,9 +49,21 @@ interface StartRequestBody {
   readonly keybindings?: Keybindings;
 }
 
-interface RecordRequestBody {
+export interface RecordRequestBody {
   readonly workflow: string;
   readonly character: string;
+}
+
+export interface UiServerOptions {
+  readonly dataDir?: string;
+  readonly isPackaged?: boolean;
+  readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
+}
+
+function resolveIsDevMode(options?: UiServerOptions): boolean {
+  const isPackaged =
+    options?.isPackaged ?? process.env.GCW_PACKAGED === "1";
+  return !isPackaged;
 }
 
 const sseClients = new Set<ServerResponse>();
@@ -158,6 +170,7 @@ async function resolveRunKeybindings(
 
 async function startAutomation(
   body: StartRequestBody,
+  isDevMode: boolean,
   dataDir?: string,
 ): Promise<void> {
   aborted = false;
@@ -169,7 +182,7 @@ async function startAutomation(
   sensor.attach();
 
   let autoRecorder: SessionRecorder | null = null;
-  if (body.recordTelemetry) {
+  if (isDevMode && body.recordTelemetry) {
     autoRecorder = new SessionRecorder(session.context, session.page, {
       workflow: `${body.workflow}-auto`,
       character: body.characters[0] ?? "roster",
@@ -207,7 +220,8 @@ async function startAutomation(
         resolvedKeybindings,
         () => aborted,
         {
-          disablePerRunTracing: Boolean(autoRecorder),
+          disablePerRunTracing: !isDevMode || Boolean(autoRecorder),
+          disableFailureArtifacts: !isDevMode,
           onEvent: (event: RunnerProgressEvent) => {
             broadcast({ kind: "progress", ...event });
           },
@@ -271,10 +285,6 @@ async function startRecording(body: RecordRequestBody): Promise<void> {
   });
 }
 
-export interface UiServerOptions {
-  readonly dataDir?: string;
-}
-
 export interface UiServerInstance {
   readonly server: http.Server;
   readonly request: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -287,6 +297,7 @@ async function handleRequest(
   options?: UiServerOptions,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
+  const isDevMode = resolveIsDevMode(options);
 
   if (req.method === "GET" && url.pathname === "/") {
     const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
@@ -300,7 +311,7 @@ async function handleRequest(
     sendJson(res, 200, {
       settings,
       defaults: DEFAULT_USER_SETTINGS,
-      isDevMode: process.env.GCW_PACKAGED !== "1",
+      isDevMode,
     });
     return;
   }
@@ -327,6 +338,11 @@ async function handleRequest(
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/config") {
+    sendJson(res, 200, { isDevMode });
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/events") {
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -341,13 +357,13 @@ async function handleRequest(
     return;
   }
 
-  if (req.method === "GET" && url.pathname === "/api/diagnostics") {
+  if (isDevMode && req.method === "GET" && url.pathname === "/api/diagnostics") {
     const artifacts = await listArtifacts();
     sendJson(res, 200, { artifacts });
     return;
   }
 
-  if (req.method === "GET" && url.pathname === "/api/artifact-image") {
+  if (isDevMode && req.method === "GET" && url.pathname === "/api/artifact-image") {
     const dirName = path.basename(url.searchParams.get("dir") ?? "");
     const imagePath = path.join(
       PROJECT_PATHS.artifactsDir,
@@ -370,18 +386,19 @@ async function handleRequest(
       return;
     }
     const body = await readJsonBody<StartRequestBody>(req);
-    void startAutomation(body, options?.dataDir);
+    void startAutomation(body, isDevMode, options?.dataDir);
     sendJson(res, 200, { ok: true });
     return;
   }
 
-  if (req.method === "POST" && url.pathname === "/api/record") {
+  if (isDevMode && req.method === "POST" && url.pathname === "/api/record") {
     if (mode !== "idle") {
       sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
       return;
     }
     const body = await readJsonBody<RecordRequestBody>(req);
-    void startRecording(body);
+    const recordHandler = options?.onStartRecording ?? startRecording;
+    void recordHandler(body);
     sendJson(res, 200, { ok: true });
     return;
   }

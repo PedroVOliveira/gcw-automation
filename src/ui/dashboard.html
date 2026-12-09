@@ -298,6 +298,9 @@
         justify-content: space-between;
         gap: 8px;
       }
+      [hidden] {
+        display: none !important;
+      }
     </style>
   </head>
   <body>
@@ -400,7 +403,7 @@
               <input id="stopOnFailureCheckbox" type="checkbox" />
               <span>Sair imediatamente em caso de falha / derrota</span>
             </label>
-            <label class="toggle-row">
+            <label id="recordTelemetryRow" class="toggle-row" data-dev-only="true" hidden>
               <input id="recordTelemetryCheckbox" type="checkbox" />
               <span>Gravar telemetria durante a automação (diagnóstico)</span>
             </label>
@@ -410,7 +413,7 @@
             <button id="startBtn" class="btn primary">Iniciar Automação</button>
             <button id="stopBtn" class="btn danger" disabled>Parar</button>
           </div>
-          <div class="actions">
+          <div id="recordActionsRow" class="actions" data-dev-only="true" hidden>
             <button id="recordBtn" class="btn secondary">Gravar RunRecording (Mapa Atual)</button>
           </div>
         </div>
@@ -444,7 +447,7 @@
           <div id="logsBox" class="logs"></div>
         </div>
 
-        <div class="card">
+        <div id="diagnosticsCard" class="card" data-dev-only="true" hidden>
           <h2>Diagnósticos & Evidências de Falha (artifacts/)</h2>
           <div id="diagList" class="diag-list">
             <div class="muted">Carregando artefatos...</div>
@@ -476,6 +479,7 @@
       let currentKeybindings = { ...defaultKeybindings };
       let capturingField = null;
       let settingsLoaded = false;
+      let isDevMode = false;
 
       const workflowSelect = document.getElementById("workflowSelect");
       const difficultySelect = document.getElementById("difficultySelect");
@@ -545,7 +549,34 @@
               : "Ocioso";
       }
 
+      function applyDevMode(devMode) {
+        isDevMode = Boolean(devMode);
+        for (const el of document.querySelectorAll('[data-dev-only="true"]')) {
+          el.hidden = !isDevMode;
+        }
+      }
+
+      async function loadConfig() {
+        try {
+          const res = await fetch("/api/config");
+          if (!res.ok) {
+            applyDevMode(false);
+            return;
+          }
+          const data = await res.json();
+          applyDevMode(Boolean(data.isDevMode));
+          if (isDevMode) {
+            void loadDiagnostics();
+          }
+        } catch {
+          applyDevMode(false);
+        }
+      }
+
       async function loadDiagnostics() {
+        if (!isDevMode) {
+          return;
+        }
         try {
           const res = await fetch("/api/diagnostics");
           const data = await res.json();
@@ -789,7 +820,7 @@
           infinite: infiniteCheckbox.checked,
           retries: Number(retriesInput.value) || 2,
           stopOnFailure: stopOnFailureCheckbox.checked,
-          recordTelemetry: recordTelemetryCheckbox.checked,
+          recordTelemetry: isDevMode && recordTelemetryCheckbox.checked,
           difficulty: document.getElementById("difficultySelect").value,
           keybindings: { ...currentKeybindings },
         };
@@ -877,7 +908,7 @@
       renderChips();
       renderKeybindings();
       syncDifficultyOptions();
-      loadDiagnostics();
+      void loadConfig();
       void loadSettings();
     </script>
   </body>
