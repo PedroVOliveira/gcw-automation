@@ -11,7 +11,7 @@
     "desktop": "pnpm build && electron .",
     "record": "tsx src/cli/record.ts",
     "run-workflow": "tsx src/cli/run-workflow.ts",
-    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').cpSync('src/ui/dashboard.html', 'dist/ui/dashboard.html')\"",
+    "build": "tsc -p tsconfig.build.json && node -e \"const fs=require('fs'); fs.cpSync('src/ui/dashboard.html', 'dist/ui/dashboard.html'); fs.cpSync('src/ui/assets', 'dist/ui/assets', { recursive: true })\"",
     "dist:app": "pnpm build && electron-builder --publish never",
     "dist:mac": "pnpm build && electron-builder --mac --publish never",
     "dist:win": "pnpm build && electron-builder --win --publish never",

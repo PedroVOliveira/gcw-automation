@@ -36,6 +36,9 @@ const UI_PORT = 4173;
 const UI_HOST = "127.0.0.1";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_HTML_PATH = path.join(CURRENT_DIR, "dashboard.html");
+const CHARACTER_ASSETS_DIR = path.join(CURRENT_DIR, "assets", "characters");
+const CHARACTER_ASSET_PREFIX = "/assets/characters/";
+const CHARACTER_ASSET_FILENAME_PATTERN = /^[a-z0-9-]+\.png$/;
 
 export type ControllerMode =
   | "idle"
@@ -557,6 +560,29 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(html);
+      return;
+    }
+
+    if (
+      req.method === "GET" &&
+      url.pathname.startsWith(CHARACTER_ASSET_PREFIX)
+    ) {
+      const filename = url.pathname.slice(CHARACTER_ASSET_PREFIX.length);
+      if (!CHARACTER_ASSET_FILENAME_PATTERN.test(filename)) {
+        sendJson(res, 404, { error: "Asset nao encontrado" });
+        return;
+      }
+      const assetPath = path.join(CHARACTER_ASSETS_DIR, filename);
+      try {
+        const data = await fs.readFile(assetPath);
+        res.writeHead(200, {
+          "Content-Type": "image/png",
+          "Cache-Control": "public, max-age=86400",
+        });
+        res.end(data);
+      } catch {
+        sendJson(res, 404, { error: "Asset nao encontrado" });
+      }
       return;
     }
 
