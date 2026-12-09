@@ -252,6 +252,12 @@ describe("Packaged mode vs Dev mode (Ticket 03)", () => {
         false,
         "#recordActionsRow should be hidden in packaged mode",
       );
+      await packagedPage.locator("#consoleDrawerToggleBtn").click();
+      assert.equal(
+        await packagedPage.locator("#diagnosticsTabBtn").isVisible(),
+        false,
+        "#diagnosticsTabBtn should be hidden in packaged mode",
+      );
       assert.equal(
         await packagedPage.locator("#diagnosticsCard").isVisible(),
         false,
@@ -289,10 +295,17 @@ describe("Packaged mode vs Dev mode (Ticket 03)", () => {
         true,
         "#recordActionsRow should be visible in dev mode",
       );
+      await devPage.locator("#consoleDrawerToggleBtn").click();
+      assert.equal(
+        await devPage.locator("#diagnosticsTabBtn").isVisible(),
+        true,
+        "#diagnosticsTabBtn should be visible in dev mode",
+      );
+      await devPage.locator("#diagnosticsTabBtn").click();
       assert.equal(
         await devPage.locator("#diagnosticsCard").isVisible(),
         true,
-        "#diagnosticsCard should be visible in dev mode",
+        "#diagnosticsCard should be visible in dev mode when Diagnostics tab is active",
       );
     } finally {
       await devPage.close();
