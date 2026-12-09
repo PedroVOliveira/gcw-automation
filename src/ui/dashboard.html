@@ -153,14 +153,92 @@
       .dot.recording { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
       .grid {
         display: grid;
-        grid-template-columns: 380px 1fr;
-        gap: 16px;
-        padding: 16px 24px;
-        max-width: 1440px;
-        margin: 0 auto;
+        grid-template-columns: 404px minmax(0, 1fr);
+        gap: 20px;
+        padding: 18px 22px;
+        width: 100%;
       }
       @media (max-width: 960px) {
         .grid { grid-template-columns: 1fr; }
+      }
+      .config-panel {
+        min-width: 0;
+      }
+      .config-panel .card {
+        padding: 18px 20px;
+      }
+      .config-panel .card h2 {
+        margin: -18px -20px 16px;
+        padding: 11px 20px;
+      }
+      .config-panel label.field-label {
+        margin: 14px 0 6px;
+      }
+      .stage-column {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .stage-card {
+        padding: 12px;
+      }
+      .stage-card h2 {
+        margin: -12px -12px 12px;
+        padding: 9px 14px;
+      }
+      .stage-slot {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        max-height: calc(100vh - 200px);
+        min-height: 360px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background:
+          radial-gradient(ellipse 70% 60% at 50% 45%, rgba(28, 66, 84, 0.42), transparent 72%),
+          linear-gradient(180deg, #071219 0%, #050d12 100%);
+        box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.72);
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .stage-placeholder {
+        max-width: 480px;
+        padding: 24px 28px;
+        text-align: center;
+        border-radius: 10px;
+        border: 1px solid rgba(59, 105, 125, 0.55);
+        background: linear-gradient(180deg, rgba(19, 42, 54, 0.82) 0%, rgba(11, 25, 33, 0.9) 100%);
+        box-shadow: 0 12px 30px rgba(2, 8, 12, 0.5);
+      }
+      .stage-placeholder-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(248, 211, 84, 0.45);
+        background: rgba(248, 211, 84, 0.12);
+        color: var(--gold-light);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        text-transform: uppercase;
+        margin-bottom: 10px;
+      }
+      .stage-placeholder h3 {
+        margin: 0 0 8px;
+        font-size: 16px;
+        color: var(--text);
+      }
+      .stage-placeholder p {
+        margin: 0 0 8px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .stage-placeholder p:last-child {
+        margin-bottom: 0;
       }
       .card {
         background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-bottom) 100%);
@@ -782,7 +860,7 @@
     </header>
 
     <div class="grid">
-      <div>
+      <div class="config-panel">
         <div class="card">
           <h2>Configuração da Execução</h2>
 
@@ -895,7 +973,34 @@
         </div>
       </div>
 
-      <div>
+      <div class="stage-column">
+        <div id="gameStageCard" class="card stage-card">
+          <h2>Palco do Jogo</h2>
+          <div id="gameStageSlot" class="stage-slot">
+            <div id="gameStageWebFallback" class="stage-placeholder">
+              <div class="stage-placeholder-badge">✦ Modo Web Local</div>
+              <h3>O jogo abre em janela externa do navegador</h3>
+              <p>
+                No modo web local, o navegador do jogo abre em uma janela externa
+                quando você inicia a automação. Todas as configurações, controles e
+                telemetria deste painel permanecem totalmente funcionais.
+              </p>
+              <p class="muted">
+                No aplicativo desktop (Electron), o jogo carrega embutido diretamente
+                neste palco em proporção 16:9.
+              </p>
+            </div>
+            <div id="gameStageElectronBackdrop" class="stage-placeholder" hidden>
+              <div class="stage-placeholder-badge">✦ Palco Embutido · 1280×720</div>
+              <h3>Carregando jogo no palco...</h3>
+              <p class="muted">
+                A visualização nativa do jogo é ajustada automaticamente em 16:9
+                conforme o tamanho da janela.
+              </p>
+            </div>
+          </div>
+        </div>
+
         <div class="card">
           <h2>Telemetria em Tempo Real</h2>
           <div class="stats">
@@ -1010,6 +1115,16 @@
       let pendingServerApply = false;
 
       const headerTitle = document.getElementById("headerTitle");
+      const gameStageSlot = document.getElementById("gameStageSlot");
+      const gameStageWebFallback = document.getElementById("gameStageWebFallback");
+      const gameStageElectronBackdrop = document.getElementById(
+        "gameStageElectronBackdrop",
+      );
+      const desktopBridge =
+        window.gcwDesktop && window.gcwDesktop.isElectron
+          ? window.gcwDesktop
+          : null;
+      let stageBoundsRafId = null;
       const workflowSelect = document.getElementById("workflowSelect");
       const difficultySelect = document.getElementById("difficultySelect");
       const charChipsEl = document.getElementById("charChips");
@@ -1109,6 +1224,59 @@
         return !tutorialModal.hidden;
       }
 
+      function syncGameViewVisibility() {
+        if (!desktopBridge) {
+          return;
+        }
+        desktopBridge.setGameVisible(!isTutorialOpen());
+      }
+
+      function syncStageBoundsNow() {
+        stageBoundsRafId = null;
+        if (!desktopBridge || !gameStageSlot) {
+          return;
+        }
+        const rect = gameStageSlot.getBoundingClientRect();
+        desktopBridge.setStageBounds({
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+        });
+      }
+
+      function scheduleStageBoundsSync() {
+        if (!desktopBridge || stageBoundsRafId !== null) {
+          return;
+        }
+        stageBoundsRafId = window.requestAnimationFrame(syncStageBoundsNow);
+      }
+
+      function initDesktopStage() {
+        const isElectron = Boolean(desktopBridge);
+        if (gameStageWebFallback) {
+          gameStageWebFallback.hidden = isElectron;
+        }
+        if (gameStageElectronBackdrop) {
+          gameStageElectronBackdrop.hidden = !isElectron;
+        }
+        if (!isElectron || !gameStageSlot) {
+          return;
+        }
+        if (typeof ResizeObserver === "function") {
+          const observer = new ResizeObserver(() => {
+            scheduleStageBoundsSync();
+          });
+          observer.observe(gameStageSlot);
+        }
+        window.addEventListener("resize", scheduleStageBoundsSync);
+        window.addEventListener("scroll", scheduleStageBoundsSync, {
+          passive: true,
+        });
+        syncStageBoundsNow();
+        syncGameViewVisibility();
+      }
+
       function renderTutorialStep() {
         const total = TUTORIAL_STEPS.length;
         const step = TUTORIAL_STEPS[tutorialStepIndex] || TUTORIAL_STEPS[0];
@@ -1144,6 +1312,7 @@
         );
         renderTutorialStep();
         tutorialModal.hidden = false;
+        syncGameViewVisibility();
         tutorialNextBtn.focus();
       }
 
@@ -1171,6 +1340,7 @@
           return;
         }
         tutorialModal.hidden = true;
+        syncGameViewVisibility();
         void persistTutorialSeen();
       }
 
@@ -1783,6 +1953,7 @@
       renderChips();
       renderKeybindings();
       syncDifficultyOptions();
+      initDesktopStage();
       void loadSettings();
     </script>
   </body>
