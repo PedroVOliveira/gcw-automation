@@ -17,6 +17,7 @@
     "dist:win": "pnpm build && electron-builder --win --publish never",
     "dist:linux": "pnpm build && electron-builder --linux --publish never",
     "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test 'test/**/*.test.ts'",
     "check": "pnpm typecheck && pnpm build"
   },
   "dependencies": {
