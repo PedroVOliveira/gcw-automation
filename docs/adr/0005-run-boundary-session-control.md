@@ -4,7 +4,10 @@
 status: accepted
 ---
 
-Os comandos de controle durante uma execução ativa — **Pausar**, **Parar** (gracioso) e **Aplicar alterações** (troca de `Workflow`, `Character`, dificuldade ou `Keybindings` sem fechar o navegador) — atuam exclusivamente na **fronteira entre runs**, ou seja, após a conclusão da fase atual no retorno ao lobby. Apenas o segundo clique em Parar (**Forçar parada agora**) interrompe uma run em andamento imediatamente.
+Os comandos de controle durante uma execução ativa — **Pausar**, **Parar** (gracioso) e **Aplicar alterações** (troca de `Workflow`, `Character`, dificuldade ou `Keybindings` sem fechar o navegador) — atuam de acordo com o estado da partida:
+
+- **Dentro de uma partida (`isInMatch`)**: atuam na **fronteira entre runs**, ou seja, após a conclusão da fase atual no retorno ao lobby/sala. Apenas o segundo clique em Parar (**Forçar parada agora**) interrompe o combate em andamento imediatamente.
+- **Fora de uma partida (lobby, sala ou preparo `prepareRoom`)**: atuam **imediatamente**, interrompendo o preparo ou impedindo o início de uma nova partida sem obrigar o usuário a esperar uma run que ainda não começou.
 
 ## Considered Options
 
@@ -13,6 +16,6 @@ Os comandos de controle durante uma execução ativa — **Pausar**, **Parar** (
 
 ## Consequences
 
-- `CombatEngine` e os `Workflow`s individuais não precisam conhecer estado de pausa ou hot-swap; continuam respondendo apenas a `isAborted()` para parada forçada.
+- `CombatEngine` continua sem pausar no meio do combate (respondendo apenas a `isAborted()` para parada forçada), enquanto as etapas fora de partida (`prepareRoom`, configuração da sala e início da partida) verificam pedidos de pausa, parada graciosa ou reconfiguração antes de iniciar uma nova run.
 - O navegador permanece aberto enquanto a sessão estiver ativa (`Executando`, `Pausando`, `Pausado` ou `Parando`), e só é encerrado quando `maxRuns` termina, quando a parada graciosa conclui a run atual ou quando o usuário aciona **Forçar parada agora**.
 - Ao trocar `Workflow` ou `Character` via **Aplicar alterações**, o runner retorna ao lobby, prepara a nova sala (`prepareRoom`) e reinicia o contador de `maxRuns` para o novo alvo.

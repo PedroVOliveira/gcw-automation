@@ -37,5 +37,5 @@ O mapeamento de teclas de movimento e de poções (HP e MP, incluindo ativação
 _Avoid_: Atalhos, hotkeys, preset de teclas
 
 **UserSettings**:
-As preferências persistidas do usuário no aplicativo, reunindo `Keybindings`, última configuração do painel e estado de exibição do tutorial.
+As preferências persistidas do usuário no aplicativo, reunindo `Keybindings`, preferências de áudio do jogo (volume e mudo), última configuração do painel e estado de exibição do tutorial.
 _Avoid_: Config avulsa, cache, state do painel
