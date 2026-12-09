@@ -5,22 +5,51 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      target:
+        description: "Qual plataforma gerar"
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
+          - macos
+          - linux
 
 permissions:
   contents: write
 
 jobs:
+  prepare-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: bash
+        run: |
+          TARGET="${{ github.event.inputs.target || 'all' }}"
+          case "$TARGET" in
+            windows)
+              MATRIX='{"include":[{"os":"windows-latest","cmd":"pnpm dist:win"}]}'
+              ;;
+            macos)
+              MATRIX='{"include":[{"os":"macos-latest","cmd":"pnpm dist:mac"}]}'
+              ;;
+            linux)
+              MATRIX='{"include":[{"os":"ubuntu-latest","cmd":"pnpm dist:linux"}]}'
+              ;;
+            *)
+              MATRIX='{"include":[{"os":"windows-latest","cmd":"pnpm dist:win"},{"os":"macos-latest","cmd":"pnpm dist:mac"},{"os":"ubuntu-latest","cmd":"pnpm dist:linux"}]}'
+              ;;
+          esac
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare-matrix
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            cmd: pnpm dist:win
-          - os: macos-latest
-            cmd: pnpm dist:mac
-          - os: ubuntu-latest
-            cmd: pnpm dist:linux
+      matrix: ${{ fromJson(needs.prepare-matrix.outputs.matrix) }}
 
     runs-on: ${{ matrix.os }}
 
