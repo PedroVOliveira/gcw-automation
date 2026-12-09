@@ -30,12 +30,40 @@ export interface SessionRecorderOptions {
   readonly character: string;
   readonly startUrl: string;
   readonly screenshotIntervalMs?: number;
+  readonly recordingsDir?: string;
 }
 
 interface ClientEventMessage {
   readonly type: string;
   readonly payload: Record<string, unknown>;
   readonly clientTimestamp: number;
+}
+
+const activeBindingHandlers = new WeakMap<
+  BrowserContext,
+  (message: ClientEventMessage) => void
+>();
+const contextBindingNames = new WeakMap<BrowserContext, string>();
+const registeredInitScriptContexts = new WeakSet<BrowserContext>();
+let nextBindingId = 0;
+
+function getOrCreateBindingName(context: BrowserContext): {
+  readonly name: string;
+  readonly isNew: boolean;
+} {
+  const existing = contextBindingNames.get(context);
+  if (existing) {
+    return { name: existing, isNew: false };
+  }
+  nextBindingId += 1;
+  const name = `${TELEMETRY_BINDING_NAME}_${nextBindingId}`;
+  contextBindingNames.set(context, name);
+  return { name, isNew: true };
+}
+
+function isAlreadyRegisteredBindingError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /already registered/i.test(message);
 }
 
 const IGNORED_RESOURCE_TYPES = new Set<string>([
@@ -80,6 +108,9 @@ export class SessionRecorder {
   private screenshotCount = 0;
   private writeChain: Promise<void> = Promise.resolve();
   private stopped = false;
+  private bindingHandler: ((message: ClientEventMessage) => void) | null = null;
+  private activeBindingName: string | null = null;
+  private readonly listenerCleanups: Array<() => void> = [];
 
   constructor(
     context: BrowserContext,
@@ -95,7 +126,9 @@ export class SessionRecorder {
       options.screenshotIntervalMs ?? RECORDER_DEFAULTS.screenshotIntervalMs;
 
     const dirName = `${options.workflow}-${options.character}-${formatTimestampForDir(this.startedAtDate)}`;
-    this.outputDir = path.join(PROJECT_PATHS.recordingsDir, dirName);
+    const baseRecordingsDir =
+      options.recordingsDir ?? PROJECT_PATHS.recordingsDir;
+    this.outputDir = path.join(baseRecordingsDir, dirName);
     this.screenshotsDir = path.join(this.outputDir, "screenshots");
     this.eventsFilePath = path.join(this.outputDir, "events.jsonl");
   }
@@ -113,20 +146,42 @@ export class SessionRecorder {
       sources: false,
     });
 
-    await this.context.exposeBinding(
-      TELEMETRY_BINDING_NAME,
-      (_source, message: ClientEventMessage) => {
-        const mappedType = toRecordingEventType(message.type);
-        if (!mappedType) {
-          return;
-        }
-        this.recordEvent(mappedType, message.payload);
-      },
-    );
+    this.bindingHandler = (message: ClientEventMessage) => {
+      const mappedType = toRecordingEventType(message.type);
+      if (!mappedType) {
+        return;
+      }
+      this.recordEvent(mappedType, message.payload);
+    };
+    activeBindingHandlers.set(this.context, this.bindingHandler);
 
-    await this.context.addInitScript(
-      buildBrowserTelemetryScript(TELEMETRY_BINDING_NAME),
-    );
+    const { name: bindingName, isNew } = getOrCreateBindingName(this.context);
+    this.activeBindingName = bindingName;
+
+    if (isNew) {
+      try {
+        await this.context.exposeBinding(
+          bindingName,
+          (_source, message: ClientEventMessage) => {
+            activeBindingHandlers.get(this.context)?.(message);
+          },
+        );
+      } catch (error: unknown) {
+        if (!isAlreadyRegisteredBindingError(error)) {
+          throw error;
+        }
+      }
+    }
+
+    const telemetryScript = buildBrowserTelemetryScript(bindingName);
+    if (!registeredInitScriptContexts.has(this.context)) {
+      await this.context.addInitScript(telemetryScript);
+      registeredInitScriptContexts.add(this.context);
+    }
+
+    if (!this.page.isClosed()) {
+      await this.page.evaluate(telemetryScript).catch(() => {});
+    }
 
     this.attachPageListeners();
 
@@ -235,6 +290,26 @@ export class SessionRecorder {
     await this.captureSnapshot("final");
 
     this.stopped = true;
+    this.detachPageListeners();
+    if (
+      this.bindingHandler &&
+      activeBindingHandlers.get(this.context) === this.bindingHandler
+    ) {
+      activeBindingHandlers.delete(this.context);
+    }
+    this.bindingHandler = null;
+    if (this.activeBindingName && !this.page.isClosed()) {
+      const expectedName = this.activeBindingName;
+      await this.page
+        .evaluate((name: string) => {
+          const w = window as unknown as Record<string, unknown>;
+          if (w.__gcwActiveRecordBinding === name) {
+            w.__gcwActiveRecordBinding = null;
+          }
+        }, expectedName)
+        .catch(() => {});
+    }
+    this.activeBindingName = null;
 
     const tracePath = path.join(this.outputDir, "trace.zip");
     await this.context.tracing.stop({ path: tracePath }).catch(() => {});
@@ -252,7 +327,7 @@ export class SessionRecorder {
   }
 
   private attachPageListeners(): void {
-    this.page.on("framenavigated", (frame) => {
+    const onFrameNavigated = (frame: ReturnType<Page["mainFrame"]>): void => {
       if (frame !== this.page.mainFrame()) {
         return;
       }
@@ -261,9 +336,13 @@ export class SessionRecorder {
       });
       void this.captureDomSnapshot("navigation");
       void this.captureSnapshot("navigation");
+    };
+    this.page.on("framenavigated", onFrameNavigated);
+    this.listenerCleanups.push(() => {
+      this.page.off("framenavigated", onFrameNavigated);
     });
 
-    this.page.on("request", (request: Request) => {
+    const onRequest = (request: Request): void => {
       if (IGNORED_RESOURCE_TYPES.has(request.resourceType())) {
         return;
       }
@@ -273,9 +352,13 @@ export class SessionRecorder {
         url: sanitizeUrl(request.url()),
         headers: sanitizeHeaders(request.headers()),
       });
+    };
+    this.page.on("request", onRequest);
+    this.listenerCleanups.push(() => {
+      this.page.off("request", onRequest);
     });
 
-    this.page.on("response", (response: Response) => {
+    const onResponse = (response: Response): void => {
       if (IGNORED_RESOURCE_TYPES.has(response.request().resourceType())) {
         return;
       }
@@ -284,45 +367,79 @@ export class SessionRecorder {
         url: sanitizeUrl(response.url()),
         resourceType: response.request().resourceType(),
       });
+    };
+    this.page.on("response", onResponse);
+    this.listenerCleanups.push(() => {
+      this.page.off("response", onResponse);
     });
 
-    this.page.on("websocket", (ws: WebSocket) => {
+    const onWebSocket = (ws: WebSocket): void => {
       const wsUrl = sanitizeUrl(ws.url());
       this.recordEvent(RecordingEventType.WebSocketOpen, { url: wsUrl });
 
-      ws.on("framesent", (frame) => {
+      const onFrameSent = (frame: { payload: string | Buffer }): void => {
         this.recordEvent(RecordingEventType.WebSocketFrameSent, {
           url: wsUrl,
           payload: sanitizePayload(frame.payload),
         });
-      });
-
-      ws.on("framereceived", (frame) => {
+      };
+      const onFrameReceived = (frame: { payload: string | Buffer }): void => {
         this.recordEvent(RecordingEventType.WebSocketFrameReceived, {
           url: wsUrl,
           payload: sanitizePayload(frame.payload),
         });
-      });
-
-      ws.on("close", () => {
+      };
+      const onClose = (): void => {
         this.recordEvent(RecordingEventType.WebSocketClose, { url: wsUrl });
+      };
+
+      ws.on("framesent", onFrameSent);
+      ws.on("framereceived", onFrameReceived);
+      ws.on("close", onClose);
+      this.listenerCleanups.push(() => {
+        ws.off("framesent", onFrameSent);
+        ws.off("framereceived", onFrameReceived);
+        ws.off("close", onClose);
       });
+    };
+    this.page.on("websocket", onWebSocket);
+    this.listenerCleanups.push(() => {
+      this.page.off("websocket", onWebSocket);
     });
 
-    this.page.on("console", (msg) => {
+    const onConsole = (msg: { type: () => string; text: () => string }): void => {
       if (msg.type() !== "error") {
         return;
       }
       this.recordEvent(RecordingEventType.ConsoleError, {
         text: msg.text(),
       });
+    };
+    this.page.on("console", onConsole);
+    this.listenerCleanups.push(() => {
+      this.page.off("console", onConsole);
     });
 
-    this.page.on("pageerror", (error) => {
+    const onPageError = (error: Error): void => {
       this.recordEvent(RecordingEventType.PageError, {
         message: error.message,
       });
+    };
+    this.page.on("pageerror", onPageError);
+    this.listenerCleanups.push(() => {
+      this.page.off("pageerror", onPageError);
     });
+  }
+
+  private detachPageListeners(): void {
+    while (this.listenerCleanups.length > 0) {
+      const cleanup = this.listenerCleanups.pop();
+      try {
+        cleanup?.();
+      } catch {
+        // Ignore cleanup errors on already-closed targets
+      }
+    }
   }
 
   private recordEvent(

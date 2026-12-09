@@ -126,6 +126,49 @@
           inset 0 1px 0 rgba(255, 240, 185, 0.28),
           0 0 10px rgba(248, 211, 84, 0.22);
       }
+      .btn-header[hidden] {
+        display: none;
+      }
+      .btn-header:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-header:disabled:hover {
+        background: linear-gradient(180deg, #1c3d4d 0%, #132a36 100%);
+        border-color: var(--border-bright);
+        color: #e6f2f8;
+        box-shadow:
+          inset 0 1px 0 rgba(173, 222, 245, 0.24),
+          0 2px 6px rgba(3, 10, 15, 0.45);
+      }
+      .btn-header-expand {
+        border-color: rgba(248, 211, 84, 0.55);
+        color: #ffe89a;
+      }
+      .btn-header-pause.resuming {
+        border-color: var(--ok);
+        background: linear-gradient(180deg, rgba(52, 211, 153, 0.28) 0%, rgba(16, 120, 88, 0.35) 100%);
+        color: #d1fae5;
+      }
+      .btn-panel-toggle {
+        margin-left: auto;
+        padding: 4px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(156, 183, 199, 0.4);
+        background: rgba(11, 25, 33, 0.65);
+        color: #dbeaf2;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.25px;
+        text-transform: none;
+        cursor: pointer;
+        transition: border-color 0.15s, color 0.15s, background 0.15s;
+      }
+      .btn-panel-toggle:hover {
+        border-color: var(--gold-light);
+        color: #ffe89a;
+        background: rgba(24, 53, 68, 0.9);
+      }
       .badge {
         display: inline-flex;
         align-items: center;
@@ -153,14 +196,265 @@
       .dot.recording { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
       .grid {
         display: grid;
-        grid-template-columns: 380px 1fr;
-        gap: 16px;
-        padding: 16px 24px;
-        max-width: 1440px;
-        margin: 0 auto;
+        grid-template-columns: 404px minmax(0, 1fr);
+        gap: 20px;
+        padding: 18px 22px;
+        width: 100%;
+      }
+      .grid.sidebar-collapsed {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+        padding: 8px 12px;
+      }
+      .grid.sidebar-collapsed .config-panel {
+        display: none;
+      }
+      .grid.sidebar-collapsed .stage-column {
+        height: calc(100vh - 74px);
+      }
+      .grid.sidebar-collapsed .stage-card {
+        padding: 6px 8px 8px;
+      }
+      .grid.sidebar-collapsed .telemetry-strip {
+        margin: -6px -8px 6px;
+        padding: 5px 10px;
+      }
+      .grid.sidebar-collapsed .stage-slot {
+        max-height: calc(100vh - 156px);
       }
       @media (max-width: 960px) {
         .grid { grid-template-columns: 1fr; }
+      }
+      .config-panel {
+        min-width: 0;
+      }
+      .config-panel .card {
+        padding: 18px 20px;
+      }
+      .config-panel .card h2 {
+        margin: -18px -20px 16px;
+        padding: 11px 20px;
+      }
+      .config-panel label.field-label {
+        margin: 14px 0 6px;
+      }
+      .stage-column {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      @media (min-width: 961px) {
+        .stage-column {
+          height: calc(100vh - 94px);
+          min-height: 540px;
+        }
+      }
+      .stage-column > .card {
+        flex: 0 0 auto;
+      }
+      .stage-card {
+        padding: 10px 12px 12px;
+        flex: 1 1 auto !important;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .telemetry-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        flex: 0 0 auto;
+        margin: -10px -12px 10px;
+        padding: 8px 12px;
+        background: linear-gradient(180deg, #1e4254 0%, #132c39 100%);
+        border-bottom: 1px solid var(--border);
+        box-shadow:
+          inset 0 1px 0 rgba(190, 232, 248, 0.2),
+          0 1px 0 rgba(248, 211, 84, 0.15);
+      }
+      .telemetry-strip-main {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        min-width: 0;
+        flex: 1 1 auto;
+      }
+      .telemetry-metrics {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        min-width: 0;
+      }
+      .telemetry-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 7px;
+        background: linear-gradient(180deg, #0d202b 0%, #09161e 100%);
+        border: 1px solid var(--border);
+        box-shadow:
+          inset 0 1px 0 rgba(148, 206, 232, 0.1),
+          inset 0 -1px 4px rgba(0, 0, 0, 0.4);
+        min-width: 0;
+      }
+      .telemetry-k {
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.45px;
+        color: var(--muted);
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      .telemetry-v {
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1.1;
+        white-space: nowrap;
+      }
+      .telemetry-v.ok { color: var(--ok); text-shadow: 0 0 8px rgba(52, 211, 153, 0.25); }
+      .telemetry-v.bad { color: var(--danger); text-shadow: 0 0 8px rgba(248, 113, 113, 0.25); }
+      .telemetry-v.info {
+        color: var(--info);
+        text-shadow: 0 0 8px rgba(56, 189, 248, 0.25);
+        max-width: 190px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .telemetry-current-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .telemetry-strip .stat-current-portrait {
+        width: 20px;
+        height: 20px;
+        flex: 0 0 20px;
+        border-radius: 4px;
+      }
+      .telemetry-controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+      .btn-stage-control {
+        padding: 5px 11px;
+        border-radius: 7px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        border: 1px solid var(--border-bright);
+        background: linear-gradient(180deg, #1c3d4d 0%, #132a36 100%);
+        color: #e6f2f8;
+        box-shadow:
+          inset 0 1px 0 rgba(173, 222, 245, 0.22),
+          0 2px 5px rgba(3, 10, 15, 0.42);
+        cursor: pointer;
+        white-space: nowrap;
+        transition: border-color 0.15s, color 0.15s, background 0.15s, box-shadow 0.15s;
+      }
+      .btn-stage-control:hover:not(:disabled) {
+        background: linear-gradient(180deg, #244d61 0%, #183544 100%);
+        border-color: var(--gold-light);
+        color: #ffe89a;
+        box-shadow:
+          inset 0 1px 0 rgba(255, 240, 185, 0.26),
+          0 0 8px rgba(248, 211, 84, 0.2);
+      }
+      .stage-automation-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(52, 211, 153, 0.48);
+        background: rgba(52, 211, 153, 0.14);
+        color: #a7f3d0;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.35px;
+        text-transform: none;
+        pointer-events: none;
+        user-select: none;
+      }
+      .stage-automation-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--ok);
+        box-shadow: 0 0 8px var(--ok);
+      }
+      .stage-slot {
+        position: relative;
+        width: 100%;
+        flex: 1 1 auto;
+        min-height: 200px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background:
+          radial-gradient(ellipse 70% 60% at 50% 45%, rgba(28, 66, 84, 0.42), transparent 72%),
+          linear-gradient(180deg, #071219 0%, #050d12 100%);
+        box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.72);
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      }
+      .stage-slot.automation-active {
+        border-color: rgba(52, 211, 153, 0.55);
+        box-shadow:
+          inset 0 2px 12px rgba(0, 0, 0, 0.72),
+          0 0 0 1px rgba(52, 211, 153, 0.2);
+      }
+      @media (max-width: 960px) {
+        .stage-slot {
+          aspect-ratio: 16 / 9;
+          min-height: 280px;
+        }
+      }
+      .stage-placeholder {
+        max-width: 480px;
+        padding: 24px 28px;
+        text-align: center;
+        border-radius: 10px;
+        border: 1px solid rgba(59, 105, 125, 0.55);
+        background: linear-gradient(180deg, rgba(19, 42, 54, 0.82) 0%, rgba(11, 25, 33, 0.9) 100%);
+        box-shadow: 0 12px 30px rgba(2, 8, 12, 0.5);
+      }
+      .stage-placeholder-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(248, 211, 84, 0.45);
+        background: rgba(248, 211, 84, 0.12);
+        color: var(--gold-light);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        text-transform: uppercase;
+        margin-bottom: 10px;
+      }
+      .stage-placeholder h3 {
+        margin: 0 0 8px;
+        font-size: 16px;
+        color: var(--text);
+      }
+      .stage-placeholder p {
+        margin: 0 0 8px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .stage-placeholder p:last-child {
+        margin-bottom: 0;
       }
       .card {
         background: linear-gradient(180deg, var(--panel-top) 0%, var(--panel-bottom) 100%);
@@ -473,12 +767,143 @@
         box-shadow: 0 0 6px rgba(248, 211, 84, 0.35);
         background: #060b0f;
       }
+      .console-drawer {
+        padding: 0;
+        margin-bottom: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .drawer-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        padding: 6px 12px;
+        background: linear-gradient(180deg, #1b3d4e 0%, #112632 100%);
+        box-shadow: inset 0 1px 0 rgba(190, 232, 248, 0.18);
+      }
+      .drawer-toggle-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border-bright);
+        background: linear-gradient(180deg, #1c3d4d 0%, #132a36 100%);
+        color: #e6f2f8;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.25px;
+        cursor: pointer;
+        flex: 0 0 auto;
+        transition: border-color 0.15s, color 0.15s, background 0.15s;
+      }
+      .drawer-toggle-btn:hover {
+        border-color: var(--gold-light);
+        color: #ffe89a;
+        background: linear-gradient(180deg, #244d61 0%, #183544 100%);
+      }
+      .drawer-toggle-chevron {
+        display: inline-block;
+        font-size: 11px;
+        line-height: 1;
+        color: var(--gold-light);
+        transition: transform 0.15s ease;
+      }
+      .console-drawer.expanded .drawer-toggle-chevron {
+        transform: rotate(180deg);
+      }
+      .drawer-preview {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .drawer-preview.has-log {
+        color: #d6e7f0;
+      }
+      .drawer-preview.preview-warn {
+        color: #f8d354;
+      }
+      .drawer-preview.preview-err {
+        color: #f87171;
+      }
+      .drawer-error-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        border: 1px solid var(--border-bright);
+        background: rgba(8, 19, 26, 0.72);
+        color: var(--muted);
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
+      .drawer-error-badge.has-errors {
+        border-color: rgba(248, 113, 113, 0.75);
+        background: rgba(153, 27, 27, 0.45);
+        color: #fecaca;
+        box-shadow: 0 0 10px rgba(248, 113, 113, 0.25);
+      }
+      .drawer-body {
+        border-top: 1px solid var(--border);
+        padding: 10px 12px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        height: clamp(180px, 24vh, 260px);
+        background: linear-gradient(180deg, #102530 0%, #0b1b24 100%);
+      }
+      .drawer-tabs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      .drawer-tab {
+        padding: 5px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: rgba(10, 23, 31, 0.75);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        cursor: pointer;
+        transition: border-color 0.15s, color 0.15s, background 0.15s;
+      }
+      .drawer-tab:hover {
+        border-color: var(--border-bright);
+        color: var(--text);
+      }
+      .drawer-tab.active {
+        border-color: var(--gold-light);
+        background: linear-gradient(180deg, rgba(248, 211, 84, 0.2) 0%, rgba(217, 138, 28, 0.12) 100%);
+        color: #ffe89a;
+        box-shadow: inset 0 1px 0 rgba(255, 245, 200, 0.22);
+      }
+      .drawer-panel {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
       .logs {
         background: #071219;
         border: 1px solid var(--border);
         border-radius: 8px;
-        padding: 12px;
-        height: 290px;
+        padding: 10px 12px;
+        flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 12px;
@@ -493,7 +918,8 @@
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
         gap: 10px;
-        max-height: 260px;
+        flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
       }
       .diag-item {
@@ -769,22 +1195,50 @@
   <body>
     <header>
       <div class="header-brand">
+        <button
+          id="expandConfigBtn"
+          type="button"
+          class="btn-header btn-header-expand"
+          aria-expanded="false"
+          aria-controls="configPanel"
+          title="Expandir painel de configurações"
+          hidden
+        >
+          ▶ Configurações
+        </button>
         <span class="brand-crest" aria-hidden="true">✦</span>
         <h1 id="headerTitle">GCW Automation</h1>
       </div>
       <div class="header-actions">
+        <button
+          id="headerPauseBtn"
+          type="button"
+          class="btn-header btn-header-pause"
+          disabled
+          hidden
+        >
+          Pausar
+        </button>
         <button id="tutorialBtn" type="button" class="btn-header">Como usar</button>
-        <div class="badge">
-          <span id="statusDot" class="dot"></span>
-          <span id="statusText">Ocioso</span>
-        </div>
       </div>
     </header>
 
-    <div class="grid">
-      <div>
+    <div id="mainGrid" class="grid">
+      <div id="configPanel" class="config-panel">
         <div class="card">
-          <h2>Configuração da Execução</h2>
+          <h2>
+            <span class="card-title-text">Configuração da Execução</span>
+            <button
+              id="collapseConfigBtn"
+              type="button"
+              class="btn-panel-toggle"
+              aria-expanded="true"
+              aria-controls="configPanel"
+              title="Recolher painel de configurações"
+            >
+              ◀ Recolher
+            </button>
+          </h2>
 
           <label class="field-label">Mapa / Workflow</label>
           <select id="workflowSelect">
@@ -895,49 +1349,179 @@
         </div>
       </div>
 
-      <div>
-        <div class="card">
-          <h2>Telemetria em Tempo Real</h2>
-          <div class="stats">
-            <div class="stat">
-              <div class="k">Execução Atual</div>
-              <div class="stat-current-row">
-                <img
-                  id="statCurrentPortrait"
-                  class="stat-current-portrait"
-                  alt=""
-                  draggable="false"
-                  hidden
-                />
-                <div id="statCurrent" class="v info">—</div>
+      <div class="stage-column">
+        <div id="gameStageCard" class="card stage-card">
+          <div id="telemetryStrip" class="telemetry-strip" aria-label="Telemetria em Tempo Real">
+            <div class="telemetry-strip-main">
+              <div id="statusBadge" class="badge">
+                <span id="statusDot" class="dot"></span>
+                <span id="statusText">Ocioso</span>
+              </div>
+              <span
+                id="stageAutomationBadge"
+                class="stage-automation-badge"
+                role="status"
+                aria-live="polite"
+                hidden
+              >
+                <span class="stage-automation-dot" aria-hidden="true"></span>
+                <span>Automação ativa</span>
+              </span>
+              <div class="telemetry-metrics">
+                <div class="telemetry-pill">
+                  <span class="telemetry-k">Execução Atual</span>
+                  <div class="telemetry-current-row">
+                    <img
+                      id="statCurrentPortrait"
+                      class="stat-current-portrait"
+                      alt=""
+                      draggable="false"
+                      hidden
+                    />
+                    <span id="statCurrent" class="telemetry-v info">—</span>
+                  </div>
+                </div>
+                <div class="telemetry-pill">
+                  <span class="telemetry-k">Vitórias</span>
+                  <span id="statVictories" class="telemetry-v ok">0</span>
+                </div>
+                <div class="telemetry-pill">
+                  <span class="telemetry-k">Derrotas</span>
+                  <span id="statDefeats" class="telemetry-v bad">0</span>
+                </div>
+                <div class="telemetry-pill">
+                  <span class="telemetry-k">Falhas</span>
+                  <span id="statFailures" class="telemetry-v bad">0</span>
+                </div>
               </div>
             </div>
-            <div class="stat">
-              <div class="k">Vitórias</div>
-              <div id="statVictories" class="v ok">0</div>
+            <div class="telemetry-controls">
+              <button
+                id="reloadGameBtn"
+                type="button"
+                class="btn-stage-control"
+              >
+                Recarregar jogo
+              </button>
+              <button
+                id="openGameDevToolsBtn"
+                type="button"
+                class="btn-stage-control"
+                data-dev-only="true"
+                hidden
+              >
+                DevTools do Jogo
+              </button>
             </div>
-            <div class="stat">
-              <div class="k">Derrotas</div>
-              <div id="statDefeats" class="v bad">0</div>
+          </div>
+          <div id="gameStageSlot" class="stage-slot">
+            <div id="gameStageWebFallback" class="stage-placeholder">
+              <div class="stage-placeholder-badge">✦ Modo Web Local</div>
+              <h3>O jogo abre em janela externa do navegador</h3>
+              <p>
+                No modo web local, o navegador do jogo abre em uma janela externa
+                quando você inicia a automação. Todas as configurações, controles e
+                telemetria deste painel permanecem totalmente funcionais.
+              </p>
+              <p class="muted">
+                No aplicativo desktop (Electron), o jogo carrega embutido diretamente
+                neste palco em proporção 16:9.
+              </p>
             </div>
-            <div class="stat">
-              <div class="k">Falhas</div>
-              <div id="statFailures" class="v bad">0</div>
+            <div id="gameStageElectronBackdrop" class="stage-placeholder" hidden>
+              <div class="stage-placeholder-badge">✦ Palco Embutido · 1280×720</div>
+              <h3>Carregando jogo no palco...</h3>
+              <p class="muted">
+                A visualização nativa do jogo é ajustada automaticamente em 16:9
+                conforme o tamanho da janela.
+              </p>
             </div>
           </div>
         </div>
 
-        <div class="card">
-          <h2>Console ao Vivo</h2>
-          <div id="logsBox" class="logs"></div>
-        </div>
-
-        <div id="diagnosticsCard" class="card" data-dev-only="true" hidden>
-          <h2>Diagnósticos & Evidências de Falha (artifacts/)</h2>
-          <div id="diagList" class="diag-list">
-            <div class="muted">Carregando artefatos...</div>
+        <section
+          id="consoleDrawer"
+          class="card console-drawer collapsed"
+          aria-label="Console ao Vivo e Diagnósticos"
+        >
+          <div id="consoleDrawerBar" class="drawer-bar">
+            <button
+              id="consoleDrawerToggleBtn"
+              type="button"
+              class="drawer-toggle-btn"
+              aria-expanded="false"
+              aria-controls="consoleDrawerBody"
+            >
+              <span class="drawer-toggle-chevron" aria-hidden="true">▴</span>
+              <span id="consoleDrawerToggleLabel">Console</span>
+            </button>
+            <div
+              id="consoleLastLinePreview"
+              class="drawer-preview"
+              title="Aguardando eventos do console..."
+            >
+              Aguardando eventos do console...
+            </div>
+            <span
+              id="consoleErrorBadge"
+              class="drawer-error-badge"
+              data-count="0"
+              aria-label="0 erros ou falhas"
+            >
+              0 erros
+            </span>
           </div>
-        </div>
+
+          <div id="consoleDrawerBody" class="drawer-body" hidden>
+            <div class="drawer-tabs" role="tablist" aria-label="Abas do console">
+              <button
+                id="consoleTabBtn"
+                type="button"
+                class="drawer-tab active"
+                role="tab"
+                aria-selected="true"
+                aria-controls="consoleTabPanel"
+                data-drawer-tab="console"
+              >
+                Console ao Vivo
+              </button>
+              <button
+                id="diagnosticsTabBtn"
+                type="button"
+                class="drawer-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="diagnosticsCard"
+                data-drawer-tab="diagnostics"
+                data-dev-only="true"
+                hidden
+              >
+                Diagnósticos (artifacts/)
+              </button>
+            </div>
+
+            <div
+              id="consoleTabPanel"
+              class="drawer-panel"
+              role="tabpanel"
+              aria-labelledby="consoleTabBtn"
+            >
+              <div id="logsBox" class="logs"></div>
+            </div>
+
+            <div
+              id="diagnosticsCard"
+              class="drawer-panel"
+              role="tabpanel"
+              aria-labelledby="diagnosticsTabBtn"
+              hidden
+            >
+              <div id="diagList" class="diag-list">
+                <div class="muted">Carregando artefatos...</div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -1005,11 +1589,35 @@
       let tutorialSeen = true;
       let tutorialStepIndex = 0;
       let isDevMode = false;
+      let isDrawerExpanded = false;
+      let activeDrawerTab = "console";
+      let consoleErrorCount = 0;
+      let progressFailureCount = 0;
       let currentMode = "idle";
       let appliedConfigJson = null;
       let pendingServerApply = false;
 
       const headerTitle = document.getElementById("headerTitle");
+      const mainGrid = document.getElementById("mainGrid");
+      const configPanel = document.getElementById("configPanel");
+      const collapseConfigBtn = document.getElementById("collapseConfigBtn");
+      const expandConfigBtn = document.getElementById("expandConfigBtn");
+      const headerPauseBtn = document.getElementById("headerPauseBtn");
+      let sidebarCollapsed = false;
+      const gameStageSlot = document.getElementById("gameStageSlot");
+      const stageAutomationBadge = document.getElementById("stageAutomationBadge");
+      const gameStageWebFallback = document.getElementById("gameStageWebFallback");
+      const gameStageElectronBackdrop = document.getElementById(
+        "gameStageElectronBackdrop",
+      );
+      const reloadGameBtn = document.getElementById("reloadGameBtn");
+      const openGameDevToolsBtn = document.getElementById("openGameDevToolsBtn");
+      const desktopBridge =
+        window.gcwDesktop && window.gcwDesktop.isElectron
+          ? window.gcwDesktop
+          : null;
+      let stageBoundsRafId = null;
+      let lastReportedGameVisible = null;
       const workflowSelect = document.getElementById("workflowSelect");
       const difficultySelect = document.getElementById("difficultySelect");
       const charChipsEl = document.getElementById("charChips");
@@ -1031,6 +1639,15 @@
       const recordBtn = document.getElementById("recordBtn");
       const statusDot = document.getElementById("statusDot");
       const statusText = document.getElementById("statusText");
+      const consoleDrawer = document.getElementById("consoleDrawer");
+      const consoleDrawerToggleBtn = document.getElementById("consoleDrawerToggleBtn");
+      const consoleLastLinePreview = document.getElementById("consoleLastLinePreview");
+      const consoleErrorBadge = document.getElementById("consoleErrorBadge");
+      const consoleDrawerBody = document.getElementById("consoleDrawerBody");
+      const consoleTabBtn = document.getElementById("consoleTabBtn");
+      const diagnosticsTabBtn = document.getElementById("diagnosticsTabBtn");
+      const consoleTabPanel = document.getElementById("consoleTabPanel");
+      const diagnosticsCard = document.getElementById("diagnosticsCard");
       const logsBox = document.getElementById("logsBox");
       const diagList = document.getElementById("diagList");
       const statCurrent = document.getElementById("statCurrent");
@@ -1109,6 +1726,149 @@
         return !tutorialModal.hidden;
       }
 
+      function hasOpenPanelModal() {
+        const modals = document.querySelectorAll(
+          '.modal-backdrop, [role="dialog"][aria-modal="true"], dialog[open]',
+        );
+        for (const modal of modals) {
+          if (window.getComputedStyle(modal).display === "none") {
+            continue;
+          }
+          if (modal.tagName === "DIALOG") {
+            if (modal.hasAttribute("open") && !modal.hidden) {
+              return true;
+            }
+            continue;
+          }
+          if (!modal.hidden && modal.getAttribute("aria-hidden") !== "true") {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function syncGameViewVisibility() {
+        if (!desktopBridge) {
+          return;
+        }
+        const nextVisible = settingsLoaded && !hasOpenPanelModal();
+        if (nextVisible === lastReportedGameVisible) {
+          return;
+        }
+        lastReportedGameVisible = nextVisible;
+        if (nextVisible) {
+          syncStageBoundsNow();
+          desktopBridge.setGameVisible(true);
+        } else {
+          desktopBridge.setGameVisible(false);
+        }
+      }
+
+      function syncStageBoundsNow() {
+        stageBoundsRafId = null;
+        if (!desktopBridge || !gameStageSlot) {
+          return;
+        }
+        const rect = gameStageSlot.getBoundingClientRect();
+        desktopBridge.setStageBounds({
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+        });
+      }
+
+      function scheduleStageBoundsSync() {
+        if (!desktopBridge || stageBoundsRafId !== null) {
+          return;
+        }
+        stageBoundsRafId = window.requestAnimationFrame(syncStageBoundsNow);
+      }
+
+      function syncStageBounds() {
+        syncStageBoundsNow();
+        scheduleStageBoundsSync();
+      }
+
+      function setSidebarCollapsed(collapsed) {
+        sidebarCollapsed = Boolean(collapsed);
+        if (mainGrid) {
+          mainGrid.classList.toggle("sidebar-collapsed", sidebarCollapsed);
+        }
+        if (configPanel) {
+          configPanel.hidden = sidebarCollapsed;
+        }
+        if (collapseConfigBtn) {
+          collapseConfigBtn.setAttribute("aria-expanded", String(!sidebarCollapsed));
+        }
+        if (expandConfigBtn) {
+          expandConfigBtn.hidden = !sidebarCollapsed;
+          expandConfigBtn.setAttribute("aria-expanded", String(!sidebarCollapsed));
+        }
+        if (headerPauseBtn) {
+          headerPauseBtn.hidden = !sidebarCollapsed;
+        }
+        syncStageBounds();
+      }
+
+      function initDesktopStage() {
+        const isElectron = Boolean(desktopBridge);
+        if (gameStageWebFallback) {
+          gameStageWebFallback.hidden = isElectron;
+        }
+        if (gameStageElectronBackdrop) {
+          gameStageElectronBackdrop.hidden = !isElectron;
+        }
+        if (reloadGameBtn) {
+          reloadGameBtn.disabled = !isElectron;
+          reloadGameBtn.title = isElectron
+            ? "Recarregar a página do jogo no palco"
+            : "Disponível no aplicativo desktop (Electron)";
+          reloadGameBtn.onclick = () => {
+            if (desktopBridge) {
+              desktopBridge.reloadGame();
+            }
+          };
+        }
+        if (openGameDevToolsBtn) {
+          openGameDevToolsBtn.disabled = !isElectron;
+          openGameDevToolsBtn.title = isElectron
+            ? "Abrir DevTools dedicado do jogo"
+            : "Disponível no aplicativo desktop (Electron)";
+          openGameDevToolsBtn.onclick = () => {
+            if (isDevMode && desktopBridge) {
+              desktopBridge.openGameDevTools();
+            }
+          };
+        }
+        if (!isElectron || !gameStageSlot) {
+          return;
+        }
+        if (typeof ResizeObserver === "function") {
+          const observer = new ResizeObserver(() => {
+            scheduleStageBoundsSync();
+          });
+          observer.observe(gameStageSlot);
+        }
+        if (typeof MutationObserver === "function" && document.body) {
+          const modalObserver = new MutationObserver(() => {
+            syncGameViewVisibility();
+          });
+          modalObserver.observe(document.body, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ["hidden", "open", "aria-hidden", "class", "style"],
+          });
+        }
+        window.addEventListener("resize", scheduleStageBoundsSync);
+        window.addEventListener("scroll", scheduleStageBoundsSync, {
+          passive: true,
+        });
+        syncGameViewVisibility();
+        syncStageBoundsNow();
+      }
+
       function renderTutorialStep() {
         const total = TUTORIAL_STEPS.length;
         const step = TUTORIAL_STEPS[tutorialStepIndex] || TUTORIAL_STEPS[0];
@@ -1144,6 +1904,7 @@
         );
         renderTutorialStep();
         tutorialModal.hidden = false;
+        syncGameViewVisibility();
         tutorialNextBtn.focus();
       }
 
@@ -1171,6 +1932,7 @@
           return;
         }
         tutorialModal.hidden = true;
+        syncGameViewVisibility();
         void persistTutorialSeen();
       }
 
@@ -1222,15 +1984,109 @@
         }
       }
 
+      function renderConsoleErrorBadge() {
+        if (!consoleErrorBadge) {
+          return;
+        }
+        const total = consoleErrorCount + progressFailureCount;
+        consoleErrorBadge.dataset.count = String(total);
+        consoleErrorBadge.textContent =
+          total === 1 ? "1 erro" : `${total} erros`;
+        consoleErrorBadge.setAttribute(
+          "aria-label",
+          total === 1 ? "1 erro ou falha" : `${total} erros ou falhas`,
+        );
+        consoleErrorBadge.classList.toggle("has-errors", total > 0);
+      }
+
+      function updateConsoleLastLinePreview(level, formattedLine) {
+        if (!consoleLastLinePreview) {
+          return;
+        }
+        consoleLastLinePreview.textContent = formattedLine;
+        consoleLastLinePreview.title = formattedLine;
+        consoleLastLinePreview.classList.add("has-log");
+        consoleLastLinePreview.classList.toggle("preview-warn", level === "warn");
+        consoleLastLinePreview.classList.toggle("preview-err", level === "error");
+      }
+
+      function renderDrawerTabs() {
+        if (!isDevMode && activeDrawerTab === "diagnostics") {
+          activeDrawerTab = "console";
+        }
+        const isConsole = activeDrawerTab === "console";
+        const isDiagnostics = isDevMode && activeDrawerTab === "diagnostics";
+        if (consoleTabBtn) {
+          consoleTabBtn.classList.toggle("active", isConsole);
+          consoleTabBtn.setAttribute("aria-selected", String(isConsole));
+        }
+        if (diagnosticsTabBtn) {
+          diagnosticsTabBtn.hidden = !isDevMode;
+          diagnosticsTabBtn.classList.toggle("active", isDiagnostics);
+          diagnosticsTabBtn.setAttribute("aria-selected", String(isDiagnostics));
+        }
+        if (consoleTabPanel) {
+          consoleTabPanel.hidden = !isConsole;
+        }
+        if (diagnosticsCard) {
+          diagnosticsCard.hidden = !isDiagnostics;
+        }
+      }
+
+      function refreshActiveDrawerTab() {
+        if (!isDrawerExpanded) {
+          return;
+        }
+        if (activeDrawerTab === "console" && logsBox) {
+          logsBox.scrollTop = logsBox.scrollHeight;
+        } else if (activeDrawerTab === "diagnostics" && isDevMode) {
+          void loadDiagnostics();
+        }
+      }
+
+      function setActiveDrawerTab(tab) {
+        if (tab === "diagnostics" && !isDevMode) {
+          return;
+        }
+        activeDrawerTab = tab === "diagnostics" ? "diagnostics" : "console";
+        renderDrawerTabs();
+        refreshActiveDrawerTab();
+      }
+
+      function setDrawerExpanded(expanded) {
+        isDrawerExpanded = Boolean(expanded);
+        if (consoleDrawer) {
+          consoleDrawer.classList.toggle("expanded", isDrawerExpanded);
+          consoleDrawer.classList.toggle("collapsed", !isDrawerExpanded);
+        }
+        if (consoleDrawerBody) {
+          consoleDrawerBody.hidden = !isDrawerExpanded;
+        }
+        if (consoleDrawerToggleBtn) {
+          consoleDrawerToggleBtn.setAttribute(
+            "aria-expanded",
+            String(isDrawerExpanded),
+          );
+        }
+        refreshActiveDrawerTab();
+        syncStageBounds();
+      }
+
       function appendLog(level, message) {
         const line = document.createElement("div");
         line.className =
           "log-line" +
           (level === "warn" ? " log-warn" : level === "error" ? " log-err" : "");
         const ts = new Date().toLocaleTimeString("pt-BR");
-        line.textContent = `[${ts}] ${message}`;
+        const formatted = `[${ts}] ${message}`;
+        line.textContent = formatted;
         logsBox.appendChild(line);
         logsBox.scrollTop = logsBox.scrollHeight;
+        updateConsoleLastLinePreview(level, formatted);
+        if (level === "error") {
+          consoleErrorCount += 1;
+          renderConsoleErrorBadge();
+        }
       }
 
       function setModeUi(mode) {
@@ -1254,6 +2110,11 @@
           pauseBtn.disabled = true;
           pauseBtn.textContent = "Pausar";
         }
+        if (headerPauseBtn) {
+          headerPauseBtn.disabled = pauseBtn.disabled;
+          headerPauseBtn.textContent = pauseBtn.textContent;
+          headerPauseBtn.classList.toggle("resuming", mode === "paused");
+        }
 
         const isStopping = mode === "stopping";
         stopBtn.textContent = isStopping ? "Forçar parada agora" : "Parar";
@@ -1269,6 +2130,15 @@
           recording: "Gravando RunRecording",
         };
         statusText.textContent = statusLabels[mode] || "Ocioso";
+
+        const workflowActive =
+          mode === "running" || mode === "pausing" || mode === "stopping";
+        if (stageAutomationBadge) {
+          stageAutomationBadge.hidden = !workflowActive;
+        }
+        if (gameStageSlot) {
+          gameStageSlot.classList.toggle("automation-active", workflowActive);
+        }
 
         if (mode === "idle") {
           appliedConfigJson = null;
@@ -1346,6 +2216,7 @@
         for (const el of document.querySelectorAll('[data-dev-only="true"]')) {
           el.hidden = !isDevMode;
         }
+        renderDrawerTabs();
         const titleText = isDevMode
           ? "GCW Automation · Painel de Controle & Diagnóstico"
           : "GCW Automation";
@@ -1512,6 +2383,7 @@
           if (!tutorialSeen) {
             openTutorial(0);
           }
+          syncGameViewVisibility();
         }
       }
 
@@ -1558,6 +2430,30 @@
       tutorialBtn.onclick = () => {
         openTutorial(0);
       };
+
+      if (consoleDrawerToggleBtn) {
+        consoleDrawerToggleBtn.onclick = () => {
+          setDrawerExpanded(!isDrawerExpanded);
+        };
+      }
+
+      if (consoleLastLinePreview) {
+        consoleLastLinePreview.onclick = () => {
+          setDrawerExpanded(!isDrawerExpanded);
+        };
+      }
+
+      if (consoleTabBtn) {
+        consoleTabBtn.onclick = () => {
+          setActiveDrawerTab("console");
+        };
+      }
+
+      if (diagnosticsTabBtn) {
+        diagnosticsTabBtn.onclick = () => {
+          setActiveDrawerTab("diagnostics");
+        };
+      }
 
       tutorialCloseBtn.onclick = () => {
         closeTutorial();
@@ -1701,14 +2597,19 @@
         }
       };
 
-      pauseBtn.onclick = async () => {
+      async function handlePauseResumeClick() {
         const endpoint = currentMode === "paused" ? "/api/resume" : "/api/pause";
         const res = await fetch(endpoint, { method: "POST" });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ error: "Falha ao pausar/retomar" }));
           appendLog("error", err.error || "Falha ao pausar/retomar");
         }
-      };
+      }
+
+      pauseBtn.onclick = handlePauseResumeClick;
+      if (headerPauseBtn) {
+        headerPauseBtn.onclick = handlePauseResumeClick;
+      }
 
       stopBtn.onclick = async () => {
         const endpoint = currentMode === "stopping" ? "/api/force-stop" : "/api/stop";
@@ -1747,6 +2648,8 @@
           statVictories.textContent = String(msg.victories);
           statDefeats.textContent = String(msg.defeats);
           statFailures.textContent = String(msg.failures);
+          progressFailureCount = Math.max(0, Number(msg.failures) || 0);
+          renderConsoleErrorBadge();
           if (msg.type === "run-failure") {
             loadDiagnostics();
           }
@@ -1780,9 +2683,22 @@
         handleConfigChanged();
       };
 
+      if (collapseConfigBtn) {
+        collapseConfigBtn.onclick = () => {
+          setSidebarCollapsed(true);
+        };
+      }
+
+      if (expandConfigBtn) {
+        expandConfigBtn.onclick = () => {
+          setSidebarCollapsed(false);
+        };
+      }
+
       renderChips();
       renderKeybindings();
       syncDifficultyOptions();
+      initDesktopStage();
       void loadSettings();
     </script>
   </body>

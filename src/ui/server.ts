@@ -3,10 +3,14 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright";
-import { launchPersistentGameBrowser } from "../core/browser.js";
+import {
+  openGameBrowserSession,
+  type PersistentGameSession,
+} from "../core/browser.js";
 import {
   DifficultyPreset,
   GAME_LOBBY_URL,
+  GAME_ORIGIN,
   KeymapPreset,
   PROJECT_PATHS,
   StopConditionKind,
@@ -61,6 +65,7 @@ export interface AutomationBrowserSession {
   readonly page: Page;
   readonly sensor: StateSensor;
   readonly close: () => Promise<void>;
+  readonly isEmbedded?: boolean;
   readonly workflowOverride?: Workflow;
   readonly resolveWorkflowOverride?: (workflow: WorkflowName) => Workflow;
 }
@@ -87,6 +92,8 @@ export interface UiServerOptions {
   readonly dataDir?: string;
   readonly isPackaged?: boolean;
   readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
+  readonly openBrowserSession?: () => Promise<PersistentGameSession>;
+  readonly workflowOverride?: Workflow;
   readonly runAutomation?: (
     request: UiAutomationRequest,
     control: SessionControlContext,
@@ -109,6 +116,14 @@ interface StartRequestBody {
   readonly difficulty: DifficultyPreset;
   readonly keymap?: KeymapPreset;
   readonly keybindings?: Keybindings;
+}
+
+function isOnGameOrigin(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).origin === GAME_ORIGIN;
+  } catch {
+    return false;
+  }
 }
 
 function keybindingsEqual(a: Keybindings, b: Keybindings): boolean {
@@ -256,6 +271,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   let pauseWaiter: ((action: RunBoundaryAction) => void) | null = null;
   let activeConfig: UiAutomationRequest | null = null;
   let pendingConfig: UiAutomationRequest | null = null;
+  let activeSessionIsEmbedded = false;
   const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
 
@@ -319,8 +335,18 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     },
   };
 
+  const openBrowserSession = (): Promise<PersistentGameSession> =>
+    options.openBrowserSession
+      ? options.openBrowserSession()
+      : openGameBrowserSession();
+
+  const resolveRecordingsDir = (): { readonly recordingsDir?: string } =>
+    options.dataDir !== undefined
+      ? { recordingsDir: path.join(options.dataDir, "recordings") }
+      : {};
+
   async function openDefaultSession(): Promise<AutomationBrowserSession> {
-    const session = await launchPersistentGameBrowser();
+    const session = await openBrowserSession();
     const sensor = new StateSensor(session.page);
     sensor.attach();
     return {
@@ -328,6 +354,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       page: session.page,
       sensor,
       close: () => session.close(),
+      isEmbedded: Boolean(session.isEmbedded),
+      ...(options.workflowOverride !== undefined
+        ? { workflowOverride: options.workflowOverride }
+        : {}),
     };
   }
 
@@ -338,6 +368,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     const session = options.createSession
       ? await options.createSession(request, control)
       : await openDefaultSession();
+    activeSessionIsEmbedded = Boolean(session.isEmbedded);
 
     let autoRecorder: SessionRecorder | null = null;
     if (isDevMode && request.recordTelemetry) {
@@ -345,6 +376,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         workflow: `${request.workflow}-auto`,
         character: request.characterId,
         startUrl: GAME_LOBBY_URL,
+        ...resolveRecordingsDir(),
       });
       await autoRecorder.start();
       console.log(
@@ -475,6 +507,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
         );
       }
+      activeSessionIsEmbedded = false;
       await session.close().catch(() => {});
     }
   }
@@ -514,29 +547,67 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     aborted = false;
     setMode("recording");
 
-    const session = await launchPersistentGameBrowser();
-    const recorder = new SessionRecorder(session.context, session.page, {
-      workflow: body.workflow,
-      character: body.character,
-      startUrl: GAME_LOBBY_URL,
-    });
+    let session: PersistentGameSession | null = null;
+    let recorder: SessionRecorder | null = null;
 
-    await recorder.start();
-    console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
+    try {
+      session = await openBrowserSession();
+      activeSessionIsEmbedded = Boolean(session.isEmbedded);
 
-    await session.page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
-    await recorder.captureDomSnapshot("initial");
-    await recorder.captureSnapshot("initial");
+      const currentUrl = session.page.url();
+      const alreadyOnGame =
+        Boolean(session.isEmbedded) && isOnGameOrigin(currentUrl);
 
+      recorder = new SessionRecorder(session.context, session.page, {
+        workflow: body.workflow,
+        character: body.character,
+        startUrl: alreadyOnGame ? currentUrl : GAME_LOBBY_URL,
+        ...resolveRecordingsDir(),
+      });
+
+      await recorder.start();
+      console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
+
+      if (!alreadyOnGame) {
+        await session.page.goto(GAME_LOBBY_URL, {
+          waitUntil: "domcontentloaded",
+        });
+      }
+      await recorder.captureDomSnapshot("initial");
+      await recorder.captureSnapshot("initial");
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Erro ao iniciar RunRecording: ${message}`);
+      stopRecordingCallback = null;
+      if (recorder) {
+        await recorder.stop().catch(() => {});
+      }
+      activeSessionIsEmbedded = false;
+      if (session) {
+        await session.close().catch(() => {});
+      }
+      setMode("idle");
+      return;
+    }
+
+    const activeSession = session;
+    const activeRecorder = recorder;
     let finished = false;
+    const onPageClose = (): void => {
+      void finish();
+    };
     const finish = async (): Promise<void> => {
       if (finished) {
         return;
       }
       finished = true;
       stopRecordingCallback = null;
-      const metadata = await recorder.stop();
-      await session.close().catch(() => {});
+      if (typeof activeSession.page.off === "function") {
+        activeSession.page.off("close", onPageClose);
+      }
+      const metadata = await activeRecorder.stop();
+      activeSessionIsEmbedded = false;
+      await activeSession.close().catch(() => {});
       console.log(
         `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
       );
@@ -544,9 +615,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     };
 
     stopRecordingCallback = finish;
-    session.page.once("close", () => {
-      void finish();
-    });
+    activeSession.page.once("close", onPageClose);
+
+    if (aborted) {
+      await finish();
+    }
   }
 
   async function handleRequest(
@@ -876,7 +949,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         stopAfterRunRequested = true;
         pauseRequested = false;
         setMode("stopping");
-        console.log("Encerrando sessao pausada e fechando navegador...");
+        console.log(
+          activeSessionIsEmbedded
+            ? "Encerrando sessao pausada e desconectando automacao..."
+            : "Encerrando sessao pausada e fechando navegador...",
+        );
         resolvePauseWaiter("stop");
         sendJson(res, 200, { ok: true, mode });
         return;
