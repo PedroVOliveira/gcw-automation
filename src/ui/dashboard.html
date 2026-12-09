@@ -204,9 +204,20 @@
       .grid.sidebar-collapsed {
         grid-template-columns: minmax(0, 1fr);
         gap: 0;
+        padding: 8px 12px;
       }
       .grid.sidebar-collapsed .config-panel {
         display: none;
+      }
+      .grid.sidebar-collapsed .stage-column {
+        height: calc(100vh - 74px);
+      }
+      .grid.sidebar-collapsed .stage-card {
+        padding: 6px 8px 8px;
+      }
+      .grid.sidebar-collapsed .telemetry-strip {
+        margin: -6px -8px 6px;
+        padding: 5px 10px;
       }
       .grid.sidebar-collapsed .stage-slot {
         max-height: calc(100vh - 156px);
