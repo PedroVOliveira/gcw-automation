@@ -1,0 +1,8 @@
+node_modules/
+dist/
+user-data-dir/
+recordings/
+artifacts/
+.env
+.env.*
+.DS_Store

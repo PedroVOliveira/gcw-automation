@@ -1,0 +1,40 @@
+{
+  "name": "Berkas Starters (sem Arme)",
+  "items": [
+    {
+      "characterId": "elesis",
+      "workflow": "berkas",
+      "stopCondition": { "kind": "max-runs", "maxRuns": 1 },
+      "maxRetries": 2,
+      "difficulty": "heroic"
+    },
+    {
+      "characterId": "lire",
+      "workflow": "berkas",
+      "stopCondition": { "kind": "max-runs", "maxRuns": 1 },
+      "maxRetries": 2,
+      "difficulty": "heroic"
+    },
+    {
+      "characterId": "lass",
+      "workflow": "berkas",
+      "stopCondition": { "kind": "max-runs", "maxRuns": 1 },
+      "maxRetries": 2,
+      "difficulty": "heroic"
+    },
+    {
+      "characterId": "ryan",
+      "workflow": "berkas",
+      "stopCondition": { "kind": "max-runs", "maxRuns": 1 },
+      "maxRetries": 2,
+      "difficulty": "heroic"
+    },
+    {
+      "characterId": "ronan",
+      "workflow": "berkas",
+      "stopCondition": { "kind": "max-runs", "maxRuns": 1 },
+      "maxRetries": 2,
+      "difficulty": "heroic"
+    }
+  ]
+}

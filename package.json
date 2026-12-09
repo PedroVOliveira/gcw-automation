@@ -1,0 +1,21 @@
+{
+  "name": "gcw-automation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ui": "tsx src/ui/server.ts",
+    "record": "tsx src/cli/record.ts",
+    "run-workflow": "tsx src/cli/run-workflow.ts",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm typecheck"
+  },
+  "dependencies": {
+    "playwright": "^1.52.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3"
+  }
+}

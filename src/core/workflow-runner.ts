@@ -1,0 +1,237 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { BrowserContext, Page } from "playwright";
+import { resolveCharacter } from "../characters/registry.js";
+import { waitIfServerUpdating } from "../workflows/dungeon-base.js";
+import { resolveWorkflow } from "../workflows/registry.js";
+import {
+  DifficultyPreset,
+  KeymapPreset,
+  PROJECT_PATHS,
+  RunOutcome,
+  StopConditionKind,
+} from "./constants.js";
+import type {
+  ExecutionPlanItem,
+  RunSummary,
+  SingleRunResult,
+  WorkflowExecutionContext,
+} from "./domain.js";
+import { StateSensor } from "./state-sensor.js";
+
+function formatTimestamp(date: Date): string {
+  return date.toISOString().replaceAll(":", "-").replaceAll(".", "-");
+}
+
+async function dumpFailureArtifacts(
+  context: BrowserContext,
+  page: Page,
+  label: string,
+): Promise<string> {
+  const dir = path.join(
+    PROJECT_PATHS.artifactsDir,
+    `${label}-${formatTimestamp(new Date())}`,
+  );
+  await fs.mkdir(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, "failure.png") }).catch(() => {});
+  await context.tracing.stop({ path: path.join(dir, "trace.zip") }).catch(() => {});
+  return dir;
+}
+
+export interface RunnerCallbacks {
+  readonly onEvent?: (event: RunnerProgressEvent) => void;
+  readonly disablePerRunTracing?: boolean;
+}
+
+export interface RunnerProgressEvent {
+  readonly type: "run-start" | "run-victory" | "run-failure" | "summary";
+  readonly workflow: string;
+  readonly characterId: string;
+  readonly runIndex?: number;
+  readonly victories: number;
+  readonly defeats: number;
+  readonly failures: number;
+  readonly durationMs?: number;
+  readonly reason?: string;
+  readonly artifactDir?: string;
+}
+
+export async function runExecutionPlanItem(
+  context: BrowserContext,
+  page: Page,
+  sensor: StateSensor,
+  item: ExecutionPlanItem,
+  keymapPreset: KeymapPreset,
+  isAborted: () => boolean,
+  callbacks?: RunnerCallbacks,
+): Promise<RunSummary> {
+  const startedAt = Date.now();
+  const character = resolveCharacter(item.characterId, keymapPreset);
+  const workflow = resolveWorkflow(item.workflow);
+
+  const ctx: WorkflowExecutionContext = {
+    page,
+    sensor,
+    character,
+    difficulty: item.difficulty ?? DifficultyPreset.Heroic,
+    isAborted,
+  };
+
+  console.log(
+    `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapPreset}) ===`,
+  );
+  await workflow.prepareRoom(ctx);
+
+  let completedRuns = 0;
+  let victories = 0;
+  let defeats = 0;
+  let failures = 0;
+  let consecutiveFailures = 0;
+
+  const targetRuns =
+    item.stopCondition.kind === StopConditionKind.MaxRuns
+      ? item.stopCondition.maxRuns
+      : Number.POSITIVE_INFINITY;
+
+  while (completedRuns < targetRuns && !isAborted()) {
+    const waitedForUpdate = await waitIfServerUpdating(ctx, workflow.name);
+    if (waitedForUpdate && !isAborted()) {
+      await workflow.prepareRoom(ctx);
+      continue;
+    }
+
+    const runIndex = completedRuns + 1;
+    const totalLabel = Number.isFinite(targetRuns) ? `/${targetRuns}` : "";
+    console.log(`\n[Run ${runIndex}${totalLabel}] Iniciando tentativa...`);
+    callbacks?.onEvent?.({
+      type: "run-start",
+      workflow: workflow.name,
+      characterId: character.id,
+      runIndex,
+      victories,
+      defeats,
+      failures,
+    });
+
+    const usePerRunTracing = !(callbacks?.disablePerRunTracing ?? false);
+    if (usePerRunTracing) {
+      await context.tracing.start({
+        screenshots: true,
+        snapshots: true,
+        sources: false,
+      });
+    }
+
+    let result: SingleRunResult;
+    try {
+      result = await workflow.executeRun(ctx);
+    } catch (error: unknown) {
+      if (isAborted()) {
+        await context.tracing.stop().catch(() => {});
+        console.log(`[Run ${runIndex}${totalLabel}] Interrompido pelo usuario.`);
+        break;
+      }
+      if (await sensor.isMaintenanceOrUpdateActive()) {
+        await context.tracing.stop().catch(() => {});
+        await waitIfServerUpdating(ctx, workflow.name);
+        if (!isAborted()) {
+          await workflow.prepareRoom(ctx);
+        }
+        continue;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      result = {
+        outcome: RunOutcome.Failed,
+        durationMs: 0,
+        reason: message,
+      };
+    }
+
+    if (result.outcome === RunOutcome.Victory) {
+      if (usePerRunTracing) {
+        await context.tracing.stop().catch(() => {});
+      }
+      victories += 1;
+      completedRuns += 1;
+      consecutiveFailures = 0;
+      console.log(
+        `[Run ${runIndex}${totalLabel}] VITORIA em ${(result.durationMs / 1000).toFixed(1)}s`,
+      );
+      callbacks?.onEvent?.({
+        type: "run-victory",
+        workflow: workflow.name,
+        characterId: character.id,
+        runIndex,
+        victories,
+        defeats,
+        failures,
+        durationMs: result.durationMs,
+      });
+      continue;
+    }
+
+    if (result.outcome === RunOutcome.Aborted) {
+      await context.tracing.stop().catch(() => {});
+      console.log(`[Run ${runIndex}${totalLabel}] Abortado pelo usuario.`);
+      break;
+    }
+
+    const artifactDir = await dumpFailureArtifacts(
+      context,
+      page,
+      `${workflow.name}-${character.id}-run${runIndex}`,
+    );
+    consecutiveFailures += 1;
+
+    if (result.outcome === RunOutcome.Defeat) {
+      defeats += 1;
+    } else {
+      failures += 1;
+    }
+
+    console.warn(
+      `[Run ${runIndex}${totalLabel}] ${result.outcome.toUpperCase()} (${result.reason ?? "sem detalhe"}). Evidencias em: ${artifactDir}`,
+    );
+    callbacks?.onEvent?.({
+      type: "run-failure",
+      workflow: workflow.name,
+      characterId: character.id,
+      runIndex,
+      victories,
+      defeats,
+      failures,
+      ...(result.reason !== undefined ? { reason: result.reason } : {}),
+      artifactDir,
+    });
+
+    if (item.stopOnFailure) {
+      console.error(
+        "Flag stopOnFailure ativa: encerrando execucao imediatamente apos falha.",
+      );
+      break;
+    }
+
+    if (consecutiveFailures > item.maxRetries) {
+      console.error(
+        `Limite de ${item.maxRetries} retries consecutivos atingido. Encerrando item.`,
+      );
+      break;
+    }
+
+    console.log(
+      `Tentando recuperacao (${consecutiveFailures}/${item.maxRetries})...`,
+    );
+    await workflow.prepareRoom(ctx);
+  }
+
+  return {
+    workflow: workflow.name,
+    characterId: character.id,
+    completedRuns,
+    victories,
+    defeats,
+    failures,
+    totalDurationMs: Date.now() - startedAt,
+    aborted: isAborted(),
+  };
+}

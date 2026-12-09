@@ -1,0 +1,515 @@
+import { CombatEngine } from "../core/combat-engine.js";
+import {
+  BERKAS_CONSTANTS,
+  DifficultyPreset,
+  GAME_LOBBY_URL,
+  MAINTENANCE_CONSTANTS,
+  WORKFLOW_SUPPORTS_MASTER,
+  type WorkflowName,
+} from "../core/constants.js";
+import type { WorkflowExecutionContext } from "../core/domain.js";
+import type { MonsterSnapshot, PlayerSnapshot } from "../core/state-sensor.js";
+
+const ROOM_WAIT_TIMEOUT_MS = 90_000;
+
+export async function waitIfServerUpdating(
+  ctx: WorkflowExecutionContext,
+  label: string,
+): Promise<boolean> {
+  const { page, sensor, isAborted } = ctx;
+  if (!(await sensor.isMaintenanceOrUpdateActive())) {
+    return false;
+  }
+
+  const countdownMs = await sensor.getServerRestartCountdownMs();
+  if (countdownMs !== null && countdownMs > 0) {
+    const totalWaitSec = Math.ceil(
+      (countdownMs + MAINTENANCE_CONSTANTS.postCountdownBufferMs) / 1_000,
+    );
+    console.log(
+      `[${label}] Atualizacao detectada (timer do servidor: ${Math.ceil(countdownMs / 1_000)}s). Aguardando ${totalWaitSec}s e dando F5...`,
+    );
+    const waitUntil =
+      Date.now() + countdownMs + MAINTENANCE_CONSTANTS.postCountdownBufferMs;
+    while (Date.now() < waitUntil && !isAborted()) {
+      await page.waitForTimeout(2_000);
+    }
+  } else {
+    console.log(
+      `[${label}] Atualizacao/manutencao do servidor detectada! Pausando e aguardando finalizar...`,
+    );
+  }
+
+  const deadline = Date.now() + MAINTENANCE_CONSTANTS.maxWaitMs;
+
+  while (Date.now() < deadline && !isAborted()) {
+    sensor.clearServerUpdateFlag();
+    console.log(`[${label}] Recarregando aba (F5) para verificar retorno do servidor...`);
+    await page.reload({ waitUntil: "domcontentloaded" }).catch(async () => {
+      await page
+        .goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" })
+        .catch(() => {});
+    });
+    await page.waitForTimeout(3_000);
+
+    const stillUpdating = await sensor.isMaintenanceOrUpdateActive();
+    if (!stillUpdating) {
+      sensor.clearServerUpdateFlag();
+      console.log(`[${label}] Servidor normalizado apos F5! Retomando automacao...`);
+      return true;
+    }
+
+    const nextCountdownMs = await sensor.getServerRestartCountdownMs();
+    const sleepMs =
+      nextCountdownMs !== null && nextCountdownMs > 0
+        ? Math.min(
+            nextCountdownMs + MAINTENANCE_CONSTANTS.postCountdownBufferMs,
+            MAINTENANCE_CONSTANTS.reloadEveryMs,
+          )
+        : MAINTENANCE_CONSTANTS.reloadEveryMs;
+    await page.waitForTimeout(sleepMs);
+  }
+
+  return true;
+}
+
+export function pickNearestMonster(
+  player: PlayerSnapshot,
+  monsters: readonly MonsterSnapshot[],
+): MonsterSnapshot | null {
+  let best: MonsterSnapshot | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  for (const monster of monsters) {
+    const dist =
+      Math.abs(monster.x - player.x) + Math.abs(monster.y - player.y) * 1.5;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = monster;
+    }
+  }
+
+  return best;
+}
+
+export async function ensureRoomCharacter(
+  ctx: WorkflowExecutionContext,
+  label: string,
+): Promise<void> {
+  const { page, sensor, character, isAborted } = ctx;
+  const current = sensor.getSnapshot().room?.currentChar;
+  if (current === character.id || isAborted()) {
+    return;
+  }
+
+  console.log(
+    `[${label}] Trocando personagem na sala de "${current || "?"}" para "${character.displayName}"...`,
+  );
+
+  await page.mouse
+    .click(
+      BERKAS_CONSTANTS.roomCharSwitchPoint.x,
+      BERKAS_CONSTANTS.roomCharSwitchPoint.y,
+    )
+    .catch(() => {});
+  await page.waitForTimeout(600);
+
+  const charOption = page
+    .locator("button, div", {
+      hasText: new RegExp(`^${character.displayName}`, "i"),
+    })
+    .first();
+  if (await charOption.isVisible().catch(() => false)) {
+    await charOption.click().catch(() => {});
+    await page.waitForTimeout(500);
+  }
+
+  const switched = await sensor.waitFor(
+    (snap) => snap.room?.currentChar === character.id,
+    5_000,
+    isAborted,
+    200,
+  );
+  if (switched) {
+    return;
+  }
+
+  console.log(
+    `Aguardando troca manual para "${character.displayName}" na sala...`,
+  );
+  const ready = await sensor.waitFor(
+    (snap) => snap.room?.currentChar === character.id,
+    ROOM_WAIT_TIMEOUT_MS,
+    isAborted,
+    250,
+  );
+  if (!ready) {
+    if (isAborted()) {
+      return;
+    }
+    throw new Error(
+      `Personagem "${character.displayName}" nao foi selecionado na sala dentro do tempo limite.`,
+    );
+  }
+}
+
+export async function prepareDungeonRoom(
+  ctx: WorkflowExecutionContext,
+  dungeonKey: string,
+  label: string,
+  rowTextPattern: RegExp,
+): Promise<void> {
+  const { page, sensor, character, isAborted } = ctx;
+
+  if (!sensor.getSnapshot().isInLobby && !sensor.getSnapshot().isInMatch) {
+    await page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
+  }
+
+  const alreadyInRoom = await sensor.waitFor(
+    (snap) => snap.room?.dungeon === dungeonKey,
+    4_000,
+    isAborted,
+  );
+  if (alreadyInRoom) {
+    await ensureRoomCharacter(ctx, label);
+    return;
+  }
+
+  const playBtn = page.locator("div.gw.btn", { hasText: "PLAY" }).first();
+  if (await playBtn.isVisible().catch(() => false)) {
+    await playBtn.click().catch(() => {});
+    await page.waitForTimeout(1_200);
+  }
+
+  const charBtn = page
+    .locator("button.gchar", { hasText: character.displayName })
+    .first();
+  if (await charBtn.isVisible().catch(() => false)) {
+    await charBtn.click().catch(() => {});
+    await page.waitForTimeout(400);
+    const doneBtn = page.locator("div.gw.btn", { hasText: "Done" }).first();
+    if (await doneBtn.isVisible().catch(() => false)) {
+      await doneBtn.click().catch(() => {});
+      await page.waitForTimeout(1_200);
+    }
+  }
+
+  const dungeonRow = page
+    .locator("div.gspecial-row", { hasText: rowTextPattern })
+    .first();
+  if (await dungeonRow.isVisible().catch(() => false)) {
+    await dungeonRow.click().catch(() => {});
+    await page.waitForTimeout(800);
+    const createBtn = page
+      .locator("div.gw.btn", { hasText: "Create room" })
+      .first();
+    if (await createBtn.isVisible().catch(() => false)) {
+      await createBtn.click().catch(() => {});
+      await page.waitForTimeout(1_200);
+    }
+  }
+
+  if (sensor.getSnapshot().room?.dungeon !== dungeonKey) {
+    console.log(
+      `[${label}] Aguardando entrada na sala de ${label}... (entre ou crie a sala que o loop comeca automaticamente)`,
+    );
+  }
+
+  const readyInRoom = await sensor.waitFor(
+    (snap) => snap.room?.dungeon === dungeonKey,
+    ROOM_WAIT_TIMEOUT_MS,
+    isAborted,
+    250,
+  );
+  if (!readyInRoom) {
+    if (isAborted()) {
+      return;
+    }
+    throw new Error(
+      `Nao foi possivel detectar uma sala de ${label} dentro do tempo limite.`,
+    );
+  }
+
+  await ensureRoomCharacter(ctx, label);
+}
+
+type FixedDifficultyKey = keyof typeof BERKAS_CONSTANTS.difficultyButtons;
+
+const PROGRESSION_DESC_TO_MASTER: readonly FixedDifficultyKey[] = [
+  "master",
+  "heroic",
+  "very-hard",
+  "hard",
+  "normal",
+];
+
+const PROGRESSION_DESC_TO_HEROIC: readonly FixedDifficultyKey[] = [
+  "heroic",
+  "very-hard",
+  "hard",
+  "normal",
+];
+
+async function dismissNoticeModalIfPresent(
+  ctx: WorkflowExecutionContext,
+  forceKeyDismiss = false,
+): Promise<boolean> {
+  const { page } = ctx;
+  const confirmBtn = page
+    .locator("button, div.gw, [role='button']", {
+      hasText: /Confirm|Confirmar|OK/i,
+    })
+    .last();
+
+  if (await confirmBtn.isVisible().catch(() => false)) {
+    await confirmBtn.click().catch(() => {});
+    await page.waitForTimeout(280);
+    return true;
+  }
+
+  const hasNoticeText = await page
+    .evaluate(() =>
+      /unlock the next difficulty|desbloquear|notice|aviso/i.test(
+        document.body?.innerText ?? "",
+      ),
+    )
+    .catch(() => false);
+
+  if (hasNoticeText || forceKeyDismiss) {
+    await page.keyboard.press("Enter").catch(() => {});
+    await page.waitForTimeout(180);
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(220);
+    return hasNoticeText;
+  }
+
+  return false;
+}
+
+async function selectProgressiveDifficulty(
+  ctx: WorkflowExecutionContext,
+  label: string,
+  candidates: readonly FixedDifficultyKey[],
+): Promise<void> {
+  const { page, sensor, isAborted } = ctx;
+  const maxDesiredDif =
+    BERKAS_CONSTANTS.difficultyButtons[candidates[0] ?? "heroic"].dif;
+  if ((sensor.getSnapshot().room?.dif ?? 0) === maxDesiredDif) {
+    return;
+  }
+
+  for (const key of candidates) {
+    if (isAborted()) {
+      return;
+    }
+    const target = BERKAS_CONSTANTS.difficultyButtons[key];
+    const currentDif = sensor.getSnapshot().room?.dif ?? 0;
+    if (currentDif === target.dif) {
+      return;
+    }
+
+    await dismissNoticeModalIfPresent(ctx);
+    await page.mouse.click(target.x, target.y).catch(() => {});
+    await page.waitForTimeout(400);
+
+    if ((sensor.getSnapshot().room?.dif ?? -1) === target.dif) {
+      console.log(
+        `[${label}] Progressao automatica: selecionada maior dificuldade liberada ("${key}").`,
+      );
+      return;
+    }
+
+    await dismissNoticeModalIfPresent(ctx, true);
+  }
+}
+
+function normalizeDifficultyForWorkflow(
+  difficulty: DifficultyPreset,
+  workflow: WorkflowName,
+): DifficultyPreset {
+  if (WORKFLOW_SUPPORTS_MASTER[workflow]) {
+    return difficulty;
+  }
+  if (difficulty === DifficultyPreset.Master) {
+    return DifficultyPreset.Heroic;
+  }
+  if (difficulty === DifficultyPreset.AutoMaster) {
+    return DifficultyPreset.AutoHeroic;
+  }
+  return difficulty;
+}
+
+export async function configureRoomBeforeStart(
+  ctx: WorkflowExecutionContext,
+  label: string,
+  workflowName?: WorkflowName,
+): Promise<void> {
+  const { page, sensor, isAborted } = ctx;
+  const difficulty = workflowName
+    ? normalizeDifficultyForWorkflow(ctx.difficulty, workflowName)
+    : ctx.difficulty;
+  const room = sensor.getSnapshot().room;
+  if (!room || isAborted()) {
+    return;
+  }
+
+  if (room.max > 1) {
+    console.log(`[${label}] Fechando slots extras da sala...`);
+    for (const point of BERKAS_CONSTANTS.roomSlotClosePoints) {
+      if (isAborted() || (sensor.getSnapshot().room?.max ?? 1) <= 1) {
+        break;
+      }
+      await page.mouse.click(point.x, point.y).catch(() => {});
+      await page.waitForTimeout(350);
+    }
+  }
+
+  if (difficulty === DifficultyPreset.AutoMaster) {
+    await selectProgressiveDifficulty(ctx, label, PROGRESSION_DESC_TO_MASTER);
+    return;
+  }
+
+  if (difficulty === DifficultyPreset.AutoHeroic) {
+    await selectProgressiveDifficulty(ctx, label, PROGRESSION_DESC_TO_HEROIC);
+    return;
+  }
+
+  const targetDiff = BERKAS_CONSTANTS.difficultyButtons[difficulty];
+  const currentDif = sensor.getSnapshot().room?.dif;
+  if (currentDif !== targetDiff.dif && !isAborted()) {
+    console.log(`[${label}] Selecionando dificuldade "${difficulty}"...`);
+    await page.mouse.click(targetDiff.x, targetDiff.y).catch(() => {});
+    await page.waitForTimeout(450);
+
+    if ((sensor.getSnapshot().room?.dif ?? -1) !== targetDiff.dif) {
+      await dismissNoticeModalIfPresent(ctx, true);
+      console.log(
+        `[${label}] Dificuldade "${difficulty}" nao liberada para este boneco! Ativando progressao automatica...`,
+      );
+      const fallbackOrder =
+        difficulty === DifficultyPreset.Master
+          ? PROGRESSION_DESC_TO_MASTER
+          : PROGRESSION_DESC_TO_HEROIC;
+      await selectProgressiveDifficulty(ctx, label, fallbackOrder);
+    }
+  }
+}
+
+async function clickStartCoverButton(
+  ctx: WorkflowExecutionContext,
+): Promise<boolean> {
+  const buttons = ctx.page.locator("button.gcover-button");
+  const count = await buttons.count();
+  let bestIndex = -1;
+  let bestX = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < count; i += 1) {
+    const box = await buttons.nth(i).boundingBox().catch(() => null);
+    if (!box) {
+      continue;
+    }
+    if (box.x > 650 && box.y > 460 && box.x < bestX) {
+      bestX = box.x;
+      bestIndex = i;
+    }
+  }
+
+  if (bestIndex < 0) {
+    return false;
+  }
+
+  await buttons.nth(bestIndex).click().catch(() => {});
+  return true;
+}
+
+export async function startMatchFromRoom(
+  ctx: WorkflowExecutionContext,
+  label: string,
+): Promise<void> {
+  const { page, sensor, isAborted } = ctx;
+
+  await waitIfServerUpdating(ctx, label);
+  await dismissNoticeModalIfPresent(ctx);
+  await page.waitForTimeout(600);
+  await clickStartCoverButton(ctx);
+
+  const enteredViaClick = await sensor.waitFor(
+    (snap) => snap.isInMatch,
+    3_000,
+    isAborted,
+  );
+
+  if (!enteredViaClick && !isAborted()) {
+    await page.keyboard.press(BERKAS_CONSTANTS.startMatchKey);
+  }
+
+  const loaded = await sensor.waitFor(
+    (snap) => snap.isInMatch && snap.stage !== null && snap.player !== null,
+    BERKAS_CONSTANTS.matchStartTimeoutMs,
+    isAborted,
+  );
+
+  if (!loaded) {
+    if (isAborted()) {
+      return;
+    }
+    throw new Error(`A partida de ${label} nao iniciou a tempo.`);
+  }
+
+  await page.mouse.click(640, 360).catch(() => {});
+}
+
+export async function collectChestAndReturnToRoom(
+  ctx: WorkflowExecutionContext,
+  combat: CombatEngine,
+  dungeonKey: string,
+): Promise<void> {
+  const { page, sensor, isAborted } = ctx;
+  await combat.releaseAllKeys();
+
+  await page.waitForTimeout(3_000);
+
+  const returnDeadline = Date.now() + BERKAS_CONSTANTS.postWinLobbyTimeoutMs;
+  while (Date.now() < returnDeadline) {
+    if (isAborted()) {
+      return;
+    }
+
+    const snap = sensor.getSnapshot();
+    if (snap.isInLobby) {
+      break;
+    }
+
+    if (!snap.chestPickedApiSeen) {
+      const chestButton = page
+        .locator("button, div", { hasText: /Chest 2|Baú 2/i })
+        .last();
+      if (await chestButton.isVisible().catch(() => false)) {
+        await chestButton.click().catch(() => {});
+      } else {
+        await combat.tapKey(BERKAS_CONSTANTS.confirmKey, 80);
+        await page.waitForTimeout(450);
+        await combat.tapKey(BERKAS_CONSTANTS.defaultChestKey, 80);
+      }
+      await page.waitForTimeout(550);
+      continue;
+    }
+
+    await combat.tapKey(BERKAS_CONSTANTS.confirmKey, 80);
+    await page.waitForTimeout(650);
+  }
+
+  const backInRoom = await sensor.waitFor(
+    (snap) =>
+      snap.isInLobby &&
+      snap.room?.dungeon === dungeonKey &&
+      snap.room?.state === "waiting",
+    15_000,
+    isAborted,
+    250,
+  );
+
+  if (!backInRoom && !isAborted()) {
+    await page.waitForTimeout(2_000);
+  }
+}

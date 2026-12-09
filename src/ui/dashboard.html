@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GCW Automation — Painel de Controle & Diagnóstico</title>
+    <style>
+      :root {
+        --bg: #0d1117;
+        --panel: #161b22;
+        --border: #30363d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --accent: #f59e0b;
+        --accent-hover: #d97706;
+        --ok: #22c55e;
+        --danger: #ef4444;
+        --info: #38bdf8;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.45;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+      }
+      header h1 {
+        margin: 0;
+        font-size: 18px;
+        letter-spacing: 0.3px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: #0d1117;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+      .dot.running { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+      .dot.recording { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+      .grid {
+        display: grid;
+        grid-template-columns: 380px 1fr;
+        gap: 16px;
+        padding: 16px 24px;
+        max-width: 1440px;
+        margin: 0 auto;
+      }
+      @media (max-width: 960px) {
+        .grid { grid-template-columns: 1fr; }
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+      .card h2 {
+        margin: 0 0 12px;
+        font-size: 14px;
+        text-transform: uppercase;
+        letter-spacing: 0.6px;
+        color: var(--muted);
+      }
+      label.field-label {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        margin: 12px 0 6px;
+      }
+      select, input[type="number"] {
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 14px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .chip {
+        padding: 6px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--muted);
+        cursor: pointer;
+        font-size: 13px;
+        user-select: none;
+        transition: 0.15s;
+      }
+      .chip.active {
+        border-color: var(--accent);
+        color: var(--text);
+        background: rgba(245, 158, 11, 0.14);
+      }
+      .actions {
+        display: flex;
+        gap: 10px;
+        margin-top: 16px;
+      }
+      button.btn {
+        flex: 1;
+        padding: 10px 14px;
+        border-radius: 8px;
+        border: none;
+        font-weight: 600;
+        font-size: 14px;
+        cursor: pointer;
+        transition: 0.15s;
+      }
+      button.primary { background: var(--accent); color: #111; }
+      button.primary:hover { background: var(--accent-hover); }
+      button.secondary { background: #21262d; color: var(--text); border: 1px solid var(--border); }
+      button.danger { background: var(--danger); color: #fff; }
+      button:disabled { opacity: 0.45; cursor: not-allowed; }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 10px;
+      }
+      .stat {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 12px;
+      }
+      .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+      .stat .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+      .stat .v.ok { color: var(--ok); }
+      .stat .v.bad { color: var(--danger); }
+      .stat .v.info { color: var(--info); }
+      .logs {
+        background: #090d12;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px;
+        height: 290px;
+        overflow-y: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        white-space: pre-wrap;
+      }
+      .log-line { margin-bottom: 4px; }
+      .log-warn { color: #fbbf24; }
+      .log-err { color: #f87171; }
+      .diag-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 10px;
+        max-height: 260px;
+        overflow-y: auto;
+      }
+      .diag-item {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px;
+        font-size: 12px;
+      }
+      .diag-item img {
+        width: 100%;
+        border-radius: 4px;
+        margin-top: 6px;
+        border: 1px solid var(--border);
+      }
+      .muted { color: var(--muted); font-size: 12px; }
+      .toggles {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+      }
+      .toggle-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .toggle-row input {
+        width: 15px;
+        height: 15px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>GCW Automation · Painel de Controle & Diagnóstico</h1>
+      <div class="badge">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">Ocioso</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Configuração da Execução</h2>
+
+          <label class="field-label">Mapa / Workflow</label>
+          <select id="workflowSelect">
+            <option value="berkas">Covil de Berkas (berkas)</option>
+            <option value="altar">Altar da Ruína (altar)</option>
+            <option value="furnace">Fornalha Infernal (furnace)</option>
+            <option value="trial-forest">Floresta do Desafio — Speed Farm (trial-forest)</option>
+            <option value="calnat">Grande Explosão de Calnat (calnat)</option>
+          </select>
+
+          <label class="field-label">Personagens (ordem da fila)</label>
+          <div id="charChips" class="chips"></div>
+
+          <div class="row">
+            <div>
+              <label class="field-label">Repetições por boneco</label>
+              <input id="maxRunsInput" type="number" min="1" max="999" value="2" />
+            </div>
+            <div>
+              <label class="field-label">Retries por falha</label>
+              <input id="retriesInput" type="number" min="0" max="10" value="2" />
+            </div>
+          </div>
+
+          <div class="row">
+            <div>
+              <label class="field-label">Dificuldade</label>
+              <select id="difficultySelect">
+                <option value="auto-master">Progressão automática → Master</option>
+                <option value="auto-heroic">Progressão automática → Heroico</option>
+                <option value="normal">Normal</option>
+                <option value="hard">Hard (Difícil)</option>
+                <option value="very-hard">Very Hard (Muito Difícil)</option>
+                <option value="heroic" selected>Heroico (Champion)</option>
+                <option value="master">Master</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Teclas de movimento</label>
+              <select id="keymapSelect">
+                <option value="custom-pl">Custom (L / ' / P / ;)</option>
+                <option value="arrows">Setas padrão</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="toggles">
+            <label class="toggle-row">
+              <input id="infiniteCheckbox" type="checkbox" />
+              <span>Rodar infinito (sem limite de repetições)</span>
+            </label>
+            <label class="toggle-row">
+              <input id="stopOnFailureCheckbox" type="checkbox" />
+              <span>Sair imediatamente em caso de falha / derrota</span>
+            </label>
+            <label class="toggle-row">
+              <input id="recordTelemetryCheckbox" type="checkbox" />
+              <span>Gravar telemetria durante a automação (diagnóstico)</span>
+            </label>
+          </div>
+
+          <div class="actions">
+            <button id="startBtn" class="btn primary">Iniciar Automação</button>
+            <button id="stopBtn" class="btn danger" disabled>Parar</button>
+          </div>
+          <div class="actions">
+            <button id="recordBtn" class="btn secondary">Gravar RunRecording (Mapa Atual)</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>Telemetria em Tempo Real</h2>
+          <div class="stats">
+            <div class="stat">
+              <div class="k">Execução Atual</div>
+              <div id="statCurrent" class="v info">—</div>
+            </div>
+            <div class="stat">
+              <div class="k">Vitórias</div>
+              <div id="statVictories" class="v ok">0</div>
+            </div>
+            <div class="stat">
+              <div class="k">Derrotas</div>
+              <div id="statDefeats" class="v bad">0</div>
+            </div>
+            <div class="stat">
+              <div class="k">Falhas</div>
+              <div id="statFailures" class="v bad">0</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Console ao Vivo</h2>
+          <div id="logsBox" class="logs"></div>
+        </div>
+
+        <div class="card">
+          <h2>Diagnósticos & Evidências de Falha (artifacts/)</h2>
+          <div id="diagList" class="diag-list">
+            <div class="muted">Carregando artefatos...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const ALL_CHARS = ["elesis", "lire", "arme", "lass", "ryan", "ronan"];
+      const WORKFLOW_SUPPORTS_MASTER = {
+        berkas: true,
+        altar: true,
+        furnace: true,
+        "trial-forest": false,
+        calnat: true,
+      };
+      const selectedChars = new Set(["lass"]);
+
+      const workflowSelect = document.getElementById("workflowSelect");
+      const difficultySelect = document.getElementById("difficultySelect");
+      const charChipsEl = document.getElementById("charChips");
+      const maxRunsInput = document.getElementById("maxRunsInput");
+      const retriesInput = document.getElementById("retriesInput");
+      const infiniteCheckbox = document.getElementById("infiniteCheckbox");
+      const stopOnFailureCheckbox = document.getElementById("stopOnFailureCheckbox");
+      const recordTelemetryCheckbox = document.getElementById("recordTelemetryCheckbox");
+      const startBtn = document.getElementById("startBtn");
+      const stopBtn = document.getElementById("stopBtn");
+      const recordBtn = document.getElementById("recordBtn");
+      const statusDot = document.getElementById("statusDot");
+      const statusText = document.getElementById("statusText");
+      const logsBox = document.getElementById("logsBox");
+      const diagList = document.getElementById("diagList");
+      const statCurrent = document.getElementById("statCurrent");
+      const statVictories = document.getElementById("statVictories");
+      const statDefeats = document.getElementById("statDefeats");
+      const statFailures = document.getElementById("statFailures");
+
+      function renderChips() {
+        charChipsEl.innerHTML = "";
+        for (const id of ALL_CHARS) {
+          const el = document.createElement("div");
+          el.className = "chip" + (selectedChars.has(id) ? " active" : "");
+          el.textContent = id.charAt(0).toUpperCase() + id.slice(1);
+          el.onclick = () => {
+            if (selectedChars.has(id) && selectedChars.size > 1) {
+              selectedChars.delete(id);
+            } else {
+              selectedChars.add(id);
+            }
+            renderChips();
+          };
+          charChipsEl.appendChild(el);
+        }
+      }
+
+      function appendLog(level, message) {
+        const line = document.createElement("div");
+        line.className =
+          "log-line" +
+          (level === "warn" ? " log-warn" : level === "error" ? " log-err" : "");
+        const ts = new Date().toLocaleTimeString("pt-BR");
+        line.textContent = `[${ts}] ${message}`;
+        logsBox.appendChild(line);
+        logsBox.scrollTop = logsBox.scrollHeight;
+      }
+
+      function setModeUi(mode) {
+        const busy = mode !== "idle";
+        startBtn.disabled = busy;
+        recordBtn.disabled = busy;
+        stopBtn.disabled = !busy;
+        statusDot.className = "dot" + (busy ? ` ${mode}` : "");
+        statusText.textContent =
+          mode === "running"
+            ? "Executando"
+            : mode === "recording"
+              ? "Gravando RunRecording"
+              : "Ocioso";
+      }
+
+      async function loadDiagnostics() {
+        try {
+          const res = await fetch("/api/diagnostics");
+          const data = await res.json();
+          if (!data.artifacts || data.artifacts.length === 0) {
+            diagList.innerHTML =
+              '<div class="muted">Nenhuma falha registrada ainda.</div>';
+            return;
+          }
+          diagList.innerHTML = "";
+          for (const item of data.artifacts.slice(0, 8)) {
+            const card = document.createElement("div");
+            card.className = "diag-item";
+            card.innerHTML = `<div><strong>${item.name}</strong></div>`;
+            if (item.hasScreenshot) {
+              const img = document.createElement("img");
+              img.src = `/api/artifact-image?dir=${encodeURIComponent(item.name)}`;
+              img.alt = item.name;
+              card.appendChild(img);
+            }
+            diagList.appendChild(card);
+          }
+        } catch {
+          diagList.innerHTML =
+            '<div class="muted">Erro ao carregar diagnósticos.</div>';
+        }
+      }
+
+      infiniteCheckbox.onchange = () => {
+        maxRunsInput.disabled = infiniteCheckbox.checked;
+      };
+
+      stopOnFailureCheckbox.onchange = () => {
+        retriesInput.disabled = stopOnFailureCheckbox.checked;
+      };
+
+      startBtn.onclick = async () => {
+        const payload = {
+          workflow: document.getElementById("workflowSelect").value,
+          characters: [...selectedChars],
+          maxRuns: Number(maxRunsInput.value) || 1,
+          infinite: infiniteCheckbox.checked,
+          retries: Number(retriesInput.value) || 2,
+          stopOnFailure: stopOnFailureCheckbox.checked,
+          recordTelemetry: recordTelemetryCheckbox.checked,
+          difficulty: document.getElementById("difficultySelect").value,
+          keymap: document.getElementById("keymapSelect").value,
+        };
+        const res = await fetch("/api/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: "Falha ao iniciar" }));
+          appendLog("error", err.error || "Falha ao iniciar");
+        }
+      };
+
+      recordBtn.onclick = async () => {
+        const payload = {
+          workflow: document.getElementById("workflowSelect").value,
+          character: [...selectedChars][0] || "lass",
+        };
+        const res = await fetch("/api/record", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: "Falha ao gravar" }));
+          appendLog("error", err.error || "Falha ao gravar");
+        }
+      };
+
+      stopBtn.onclick = async () => {
+        await fetch("/api/stop", { method: "POST" });
+      };
+
+      const evtSource = new EventSource("/api/events");
+      evtSource.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.kind === "status") {
+          setModeUi(msg.mode);
+          if (msg.mode === "idle") {
+            loadDiagnostics();
+          }
+        }
+        if (msg.kind === "log") {
+          appendLog(msg.level, msg.message);
+        }
+        if (msg.kind === "progress") {
+          statCurrent.textContent = `${msg.workflow} · ${msg.characterId}`;
+          statVictories.textContent = String(msg.victories);
+          statDefeats.textContent = String(msg.defeats);
+          statFailures.textContent = String(msg.failures);
+          if (msg.type === "run-failure") {
+            loadDiagnostics();
+          }
+        }
+      };
+
+      function syncDifficultyOptions() {
+        const supportsMaster = Boolean(
+          WORKFLOW_SUPPORTS_MASTER[workflowSelect.value],
+        );
+        for (const opt of difficultySelect.options) {
+          const isMasterOption =
+            opt.value === "master" || opt.value === "auto-master";
+          opt.hidden = isMasterOption && !supportsMaster;
+          opt.disabled = isMasterOption && !supportsMaster;
+        }
+        if (
+          !supportsMaster &&
+          (difficultySelect.value === "master" ||
+            difficultySelect.value === "auto-master")
+        ) {
+          difficultySelect.value =
+            difficultySelect.value === "auto-master"
+              ? "auto-heroic"
+              : "heroic";
+        }
+      }
+
+      workflowSelect.onchange = syncDifficultyOptions;
+
+      renderChips();
+      syncDifficultyOptions();
+      loadDiagnostics();
+    </script>
+  </body>
+</html>

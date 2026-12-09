@@ -1,0 +1,187 @@
+import path from "node:path";
+
+export const GAME_LOBBY_URL = "https://game.grandchaseweb.com.br/lobby.html";
+export const GAME_MATCH_URL_FRAGMENT = "/game.html";
+export const GAME_LOBBY_URL_FRAGMENT = "/lobby.html";
+
+export const VIEWPORT = {
+  width: 1280,
+  height: 720,
+} as const;
+
+export const PROJECT_PATHS = {
+  userDataDir: path.resolve(process.cwd(), "user-data-dir"),
+  recordingsDir: path.resolve(process.cwd(), "recordings"),
+  artifactsDir: path.resolve(process.cwd(), "artifacts"),
+} as const;
+
+export const RECORDER_DEFAULTS = {
+  screenshotIntervalMs: 3000,
+  maxWsPayloadChars: 2000,
+  maxDomSummaryNodes: 40,
+} as const;
+
+export const GAME_API_PATHS = {
+  finish: "/api/finish",
+  chestPick: "/api/chest/pick",
+} as const;
+
+export const BERKAS_CONSTANTS = {
+  dungeonKey: "berkas",
+  bossMonsterId: 625,
+  stagePortalFallbackX: 5.82,
+  portalReachToleranceX: 0.14,
+  stageOneGateX: 0.95,
+  stageOneGateToleranceX: 0.06,
+  stageOneUpperBalconyMinY: 2.5,
+  stageOneSpawnPlatformMinY: 4.9,
+  stageTransitionTimeoutMs: 25_000,
+  matchStartTimeoutMs: 25_000,
+  combatTimeoutMs: 420_000,
+  postWinLobbyTimeoutMs: 35_000,
+  startMatchKey: "F9",
+  confirmKey: "KeyZ",
+  defaultChestKey: "Digit2",
+  roomCharSwitchPoint: { x: 454, y: 128 },
+  roomSlotClosePoints: [
+    { x: 700, y: 165 },
+    { x: 318, y: 380 },
+    { x: 665, y: 345 },
+  ],
+  difficultyButtons: {
+    normal: { x: 941, y: 329, dif: 0 },
+    hard: { x: 989, y: 329, dif: 1 },
+    "very-hard": { x: 1037, y: 329, dif: 2 },
+    heroic: { x: 1085, y: 329, dif: 3 },
+    master: { x: 1133, y: 329, dif: 4 },
+  },
+} as const;
+
+export enum DifficultyPreset {
+  Normal = "normal",
+  Hard = "hard",
+  VeryHard = "very-hard",
+  Heroic = "heroic",
+  Master = "master",
+  AutoHeroic = "auto-heroic",
+  AutoMaster = "auto-master",
+}
+
+export const DUNGEON_KEYS = {
+  berkas: "berkas",
+  altar: "ruinaltar",
+  furnace: "hellsfurnace",
+  trialForest: "trialforest",
+  calnat: "cathal",
+} as const;
+
+export const CALNAT_CONSTANTS = {
+  ignoredMonsterIds: new Set<number>([2104, 2105]),
+} as const;
+
+export const TRIAL_FOREST_CONSTANTS = {
+  bossMonsterId: 3,
+  portalFallbackX: 4.3,
+} as const;
+
+export const ALTAR_CONSTANTS = {
+  portalX: 2.75,
+  portalY: 1.795,
+  portalToleranceX: 0.12,
+  portalToleranceY: 0.22,
+  bossStage: 4,
+  bossMonsterId: 289,
+} as const;
+
+export const FURNACE_CONSTANTS = {
+  semiBossMonsterId: 299,
+  semiBossClimbX: 2.35,
+  semiBossStandX: 2.9,
+  semiBossStandY: 1.35,
+  bossMonsterId: 300,
+  demonicCoreType: 9,
+  bossMinRealDamage: 100,
+  bossStallThresholdMs: 2_000,
+  coreAttackBurstMs: 8_000,
+  postCoreBossGraceMs: 4_000,
+  coreClimbMidX: 3.85,
+} as const;
+
+export enum WorkflowName {
+  Berkas = "berkas",
+  Altar = "altar",
+  Furnace = "furnace",
+  TrialForest = "trial-forest",
+  Calnat = "calnat",
+  Awakening = "awakening",
+  ClassQuest = "class-quest",
+}
+
+export const WORKFLOW_SUPPORTS_MASTER: Record<WorkflowName, boolean> = {
+  [WorkflowName.Berkas]: true,
+  [WorkflowName.Altar]: true,
+  [WorkflowName.Furnace]: true,
+  [WorkflowName.TrialForest]: false,
+  [WorkflowName.Calnat]: true,
+  [WorkflowName.Awakening]: false,
+  [WorkflowName.ClassQuest]: false,
+};
+
+export enum KeymapPreset {
+  CustomPL = "custom-pl",
+  Arrows = "arrows",
+}
+
+export enum StopConditionKind {
+  MaxRuns = "max-runs",
+  UntilDepleted = "until-depleted",
+}
+
+export enum RunOutcome {
+  Victory = "victory",
+  Defeat = "defeat",
+  Failed = "failed",
+  Aborted = "aborted",
+}
+
+export enum RecordingEventType {
+  Navigation = "navigation",
+  DomSnapshot = "dom-snapshot",
+  KeyDown = "keydown",
+  KeyUp = "keyup",
+  PointerDown = "pointerdown",
+  PointerUp = "pointerup",
+  HttpRequest = "http-request",
+  HttpResponse = "http-response",
+  WebSocketOpen = "ws-open",
+  WebSocketFrameSent = "ws-frame-sent",
+  WebSocketFrameReceived = "ws-frame-received",
+  WebSocketClose = "ws-close",
+  Screenshot = "screenshot",
+  ConsoleError = "console-error",
+  PageError = "page-error",
+}
+
+export const SENSITIVE_FIELD_PATTERNS: readonly RegExp[] = [
+  /authorization/i,
+  /cookie/i,
+  /token/i,
+  /password/i,
+  /secret/i,
+  /session/i,
+  /jwt/i,
+  /apikey/i,
+  /api-key/i,
+];
+
+export const MAINTENANCE_CONSTANTS = {
+  textPattern:
+    /server restarts in|server update|about to restart|temporarily unavailable|atualiza[cç][aã]o|manuten[cç][aã]o|maintenance|restarting|reiniciando|nova vers[aã]o|new version/i,
+  countdownPattern: /restarts?\s+in\s+(\d{1,2}):(\d{2})/i,
+  pollIntervalMs: 10_000,
+  postCountdownBufferMs: 15_000,
+  reloadEveryMs: 25_000,
+  maxWaitMs: 30 * 60 * 1_000,
+} as const;
+
+export const REDACTED_VALUE = "[REDACTED]";
