@@ -17,7 +17,7 @@ async function createMainWindow(): Promise<void> {
     minWidth: 960,
     minHeight: 640,
     title: "GCW Automation",
-    backgroundColor: "#0d1117",
+    backgroundColor: "#0b1921",
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
