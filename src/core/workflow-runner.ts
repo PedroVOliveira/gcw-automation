@@ -13,8 +13,10 @@ import {
 } from "./constants.js";
 import type {
   ExecutionPlanItem,
+  Keybindings,
   RunSummary,
   SingleRunResult,
+  Workflow,
   WorkflowExecutionContext,
 } from "./domain.js";
 import { StateSensor } from "./state-sensor.js";
@@ -38,9 +40,41 @@ async function dumpFailureArtifacts(
   return dir;
 }
 
+export type RunBoundaryAction = "continue" | "stop" | "reconfigure";
+
 export interface RunnerCallbacks {
   readonly onEvent?: (event: RunnerProgressEvent) => void;
   readonly disablePerRunTracing?: boolean;
+  readonly disableFailureArtifacts?: boolean;
+  readonly workflowOverride?: Workflow;
+  readonly initialCompletedRuns?: number;
+  readonly skipInitialPrepareRoom?: boolean;
+  readonly shouldStopAfterRun?: () => boolean;
+  readonly onRunBoundary?: () => Promise<RunBoundaryAction>;
+}
+
+async function shouldBreakAtRunBoundary(
+  isAborted: () => boolean,
+  callbacks?: RunnerCallbacks,
+): Promise<boolean> {
+  if (isAborted() || callbacks?.shouldStopAfterRun?.()) {
+    return true;
+  }
+  if (callbacks?.onRunBoundary) {
+    const boundaryAction = await callbacks.onRunBoundary();
+    if (
+      boundaryAction === "stop" ||
+      boundaryAction === "reconfigure" ||
+      isAborted()
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPackagedMode(): boolean {
+  return process.env.GCW_PACKAGED === "1";
 }
 
 export interface RunnerProgressEvent {
@@ -61,13 +95,13 @@ export async function runExecutionPlanItem(
   page: Page,
   sensor: StateSensor,
   item: ExecutionPlanItem,
-  keymapPreset: KeymapPreset,
+  keymapOrBindings: KeymapPreset | Keybindings,
   isAborted: () => boolean,
   callbacks?: RunnerCallbacks,
 ): Promise<RunSummary> {
   const startedAt = Date.now();
-  const character = resolveCharacter(item.characterId, keymapPreset);
-  const workflow = resolveWorkflow(item.workflow);
+  const character = resolveCharacter(item.characterId, keymapOrBindings);
+  const workflow = callbacks?.workflowOverride ?? resolveWorkflow(item.workflow);
 
   const ctx: WorkflowExecutionContext = {
     page,
@@ -77,12 +111,19 @@ export async function runExecutionPlanItem(
     isAborted,
   };
 
-  console.log(
-    `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapPreset}) ===`,
-  );
-  await workflow.prepareRoom(ctx);
+  const keymapLabel =
+    typeof keymapOrBindings === "string"
+      ? keymapOrBindings
+      : `${keymapOrBindings.left}/${keymapOrBindings.right}/${keymapOrBindings.up}/${keymapOrBindings.down}`;
 
-  let completedRuns = 0;
+  console.log(
+    `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapLabel}) ===`,
+  );
+  if (!callbacks?.skipInitialPrepareRoom) {
+    await workflow.prepareRoom(ctx);
+  }
+
+  let completedRuns = Math.max(0, callbacks?.initialCompletedRuns ?? 0);
   let victories = 0;
   let defeats = 0;
   let failures = 0;
@@ -113,7 +154,11 @@ export async function runExecutionPlanItem(
       failures,
     });
 
-    const usePerRunTracing = !(callbacks?.disablePerRunTracing ?? false);
+    const isPackaged = isPackagedMode();
+    const disableFailureArtifacts =
+      isPackaged || (callbacks?.disableFailureArtifacts ?? false);
+    const usePerRunTracing =
+      !isPackaged && !(callbacks?.disablePerRunTracing ?? false);
     if (usePerRunTracing) {
       await context.tracing.start({
         screenshots: true,
@@ -127,12 +172,16 @@ export async function runExecutionPlanItem(
       result = await workflow.executeRun(ctx);
     } catch (error: unknown) {
       if (isAborted()) {
-        await context.tracing.stop().catch(() => {});
+        if (usePerRunTracing) {
+          await context.tracing.stop().catch(() => {});
+        }
         console.log(`[Run ${runIndex}${totalLabel}] Interrompido pelo usuario.`);
         break;
       }
       if (await sensor.isMaintenanceOrUpdateActive()) {
-        await context.tracing.stop().catch(() => {});
+        if (usePerRunTracing) {
+          await context.tracing.stop().catch(() => {});
+        }
         await waitIfServerUpdating(ctx, workflow.name);
         if (!isAborted()) {
           await workflow.prepareRoom(ctx);
@@ -167,20 +216,35 @@ export async function runExecutionPlanItem(
         failures,
         durationMs: result.durationMs,
       });
+      if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
+        break;
+      }
+      if (completedRuns >= targetRuns) {
+        break;
+      }
       continue;
     }
 
     if (result.outcome === RunOutcome.Aborted) {
-      await context.tracing.stop().catch(() => {});
+      if (usePerRunTracing) {
+        await context.tracing.stop().catch(() => {});
+      }
       console.log(`[Run ${runIndex}${totalLabel}] Abortado pelo usuario.`);
       break;
     }
 
-    const artifactDir = await dumpFailureArtifacts(
-      context,
-      page,
-      `${workflow.name}-${character.id}-run${runIndex}`,
-    );
+    let artifactDir: string | undefined;
+    if (disableFailureArtifacts) {
+      if (usePerRunTracing) {
+        await context.tracing.stop().catch(() => {});
+      }
+    } else {
+      artifactDir = await dumpFailureArtifacts(
+        context,
+        page,
+        `${workflow.name}-${character.id}-run${runIndex}`,
+      );
+    }
     consecutiveFailures += 1;
 
     if (result.outcome === RunOutcome.Defeat) {
@@ -190,7 +254,9 @@ export async function runExecutionPlanItem(
     }
 
     console.warn(
-      `[Run ${runIndex}${totalLabel}] ${result.outcome.toUpperCase()} (${result.reason ?? "sem detalhe"}). Evidencias em: ${artifactDir}`,
+      artifactDir
+        ? `[Run ${runIndex}${totalLabel}] ${result.outcome.toUpperCase()} (${result.reason ?? "sem detalhe"}). Evidencias em: ${artifactDir}`
+        : `[Run ${runIndex}${totalLabel}] ${result.outcome.toUpperCase()} (${result.reason ?? "sem detalhe"}).`,
     );
     callbacks?.onEvent?.({
       type: "run-failure",
@@ -201,7 +267,7 @@ export async function runExecutionPlanItem(
       defeats,
       failures,
       ...(result.reason !== undefined ? { reason: result.reason } : {}),
-      artifactDir,
+      ...(artifactDir !== undefined ? { artifactDir } : {}),
     });
 
     if (item.stopOnFailure) {
@@ -215,6 +281,10 @@ export async function runExecutionPlanItem(
       console.error(
         `Limite de ${item.maxRetries} retries consecutivos atingido. Encerrando item.`,
       );
+      break;
+    }
+
+    if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
       break;
     }
 

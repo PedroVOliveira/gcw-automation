@@ -38,6 +38,26 @@
         font-size: 18px;
         letter-spacing: 0.3px;
       }
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .btn-header {
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid var(--border);
+        background: #21262d;
+        color: var(--text);
+        cursor: pointer;
+        transition: 0.15s;
+      }
+      .btn-header:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
       .badge {
         display: inline-flex;
         align-items: center;
@@ -56,6 +76,9 @@
         background: var(--muted);
       }
       .dot.running { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+      .dot.pausing { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+      .dot.paused { background: var(--info); box-shadow: 0 0 8px var(--info); }
+      .dot.stopping { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
       .dot.recording { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
       .grid {
         display: grid;
@@ -142,6 +165,7 @@
       button.primary:hover { background: var(--accent-hover); }
       button.secondary { background: #21262d; color: var(--text); border: 1px solid var(--border); }
       button.danger { background: var(--danger); color: #fff; }
+      button.danger.force-stop { background: #b91c1c; box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35); }
       button:disabled { opacity: 0.45; cursor: not-allowed; }
       .stats {
         display: grid;
@@ -218,14 +242,226 @@
         accent-color: var(--accent);
         cursor: pointer;
       }
+      .keybindings-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 12px 0 6px;
+      }
+      .btn-link {
+        background: transparent;
+        border: none;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 2px 4px;
+      }
+      .btn-link:hover {
+        text-decoration: underline;
+      }
+      .keybindings-box {
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: var(--bg);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .keybind-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .keybind-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .keybind-label {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .keybind-btn {
+        min-width: 78px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: center;
+        transition: 0.15s;
+      }
+      .keybind-btn:hover {
+        border-color: var(--accent);
+      }
+      .keybind-btn.capturing {
+        border-color: var(--accent);
+        background: rgba(245, 158, 11, 0.18);
+        color: var(--accent);
+      }
+      .keybind-btn.dimmed {
+        opacity: 0.45;
+      }
+      .potion-rows {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+      }
+      .potion-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .apply-hint {
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--info);
+      }
+      .apply-hint.dirty {
+        color: var(--accent);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(1, 4, 9, 0.78);
+        backdrop-filter: blur(2px);
+      }
+      .modal-dialog {
+        width: 100%;
+        max-width: 560px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+        overflow: hidden;
+      }
+      .modal-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 18px 20px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .modal-step-indicator {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.7px;
+        color: var(--accent);
+        margin-bottom: 4px;
+      }
+      .modal-title {
+        margin: 0;
+        font-size: 18px;
+        color: var(--text);
+      }
+      .modal-close {
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        color: var(--muted);
+        font-size: 22px;
+        line-height: 1;
+        padding: 2px 8px;
+        cursor: pointer;
+        transition: 0.15s;
+      }
+      .modal-close:hover {
+        color: var(--text);
+        border-color: var(--border);
+        background: var(--bg);
+      }
+      .modal-dots {
+        display: flex;
+        gap: 6px;
+        padding: 12px 20px 0;
+      }
+      .modal-dot {
+        flex: 1;
+        height: 4px;
+        border-radius: 999px;
+        background: var(--border);
+        transition: background 0.15s;
+      }
+      .modal-dot.active {
+        background: var(--accent);
+      }
+      .modal-dot.done {
+        background: rgba(245, 158, 11, 0.45);
+      }
+      .modal-body {
+        padding: 16px 20px 20px;
+        font-size: 14px;
+        color: var(--text);
+      }
+      .modal-body p {
+        margin: 0 0 12px;
+        color: var(--text);
+      }
+      .modal-body ul {
+        margin: 0;
+        padding-left: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .modal-body li {
+        color: var(--muted);
+      }
+      .modal-body li strong {
+        color: var(--text);
+      }
+      .modal-body kbd {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 4px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+      .modal-footer {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 14px 20px;
+        border-top: 1px solid var(--border);
+        background: rgba(13, 17, 23, 0.5);
+      }
+      .modal-footer button.btn {
+        flex: 0 1 160px;
+      }
     </style>
   </head>
   <body>
     <header>
       <h1>GCW Automation · Painel de Controle & Diagnóstico</h1>
-      <div class="badge">
-        <span id="statusDot" class="dot"></span>
-        <span id="statusText">Ocioso</span>
+      <div class="header-actions">
+        <button id="tutorialBtn" type="button" class="btn-header">Como usar</button>
+        <div class="badge">
+          <span id="statusDot" class="dot"></span>
+          <span id="statusText">Ocioso</span>
+        </div>
       </div>
     </header>
 
@@ -243,12 +479,12 @@
             <option value="calnat">Grande Explosão de Calnat (calnat)</option>
           </select>
 
-          <label class="field-label">Personagens (ordem da fila)</label>
-          <div id="charChips" class="chips"></div>
+          <label class="field-label" id="characterChipsLabel">Personagem</label>
+          <div id="charChips" class="chips" role="radiogroup" aria-labelledby="characterChipsLabel"></div>
 
           <div class="row">
             <div>
-              <label class="field-label">Repetições por boneco</label>
+              <label class="field-label">Repetições</label>
               <input id="maxRunsInput" type="number" min="1" max="999" value="2" />
             </div>
             <div>
@@ -257,25 +493,57 @@
             </div>
           </div>
 
-          <div class="row">
-            <div>
-              <label class="field-label">Dificuldade</label>
-              <select id="difficultySelect">
-                <option value="auto-master">Progressão automática → Master</option>
-                <option value="auto-heroic">Progressão automática → Heroico</option>
-                <option value="normal">Normal</option>
-                <option value="hard">Hard (Difícil)</option>
-                <option value="very-hard">Very Hard (Muito Difícil)</option>
-                <option value="heroic" selected>Heroico (Champion)</option>
-                <option value="master">Master</option>
-              </select>
+          <label class="field-label">Dificuldade</label>
+          <select id="difficultySelect">
+            <option value="auto-master">Progressão automática → Master</option>
+            <option value="auto-heroic">Progressão automática → Heroico</option>
+            <option value="normal">Normal</option>
+            <option value="hard">Hard (Difícil)</option>
+            <option value="very-hard">Very Hard (Muito Difícil)</option>
+            <option value="heroic" selected>Heroico (Champion)</option>
+            <option value="master">Master</option>
+          </select>
+
+          <div class="keybindings-header">
+            <label class="field-label" style="margin: 0">Teclas (Keybindings)</label>
+            <button id="resetKeybindingsBtn" type="button" class="btn-link">
+              Restaurar padrão
+            </button>
+          </div>
+          <div class="keybindings-box">
+            <div class="keybind-grid">
+              <div class="keybind-item">
+                <span class="keybind-label">Esquerda</span>
+                <button type="button" class="keybind-btn" data-keybind="left">←</button>
+              </div>
+              <div class="keybind-item">
+                <span class="keybind-label">Direita</span>
+                <button type="button" class="keybind-btn" data-keybind="right">→</button>
+              </div>
+              <div class="keybind-item">
+                <span class="keybind-label">Cima</span>
+                <button type="button" class="keybind-btn" data-keybind="up">↑</button>
+              </div>
+              <div class="keybind-item">
+                <span class="keybind-label">Baixo</span>
+                <button type="button" class="keybind-btn" data-keybind="down">↓</button>
+              </div>
             </div>
-            <div>
-              <label class="field-label">Teclas de movimento</label>
-              <select id="keymapSelect">
-                <option value="custom-pl">Custom (L / ' / P / ;)</option>
-                <option value="arrows">Setas padrão</option>
-              </select>
+            <div class="potion-rows">
+              <div class="potion-row">
+                <label class="toggle-row">
+                  <input id="hpEnabledCheckbox" type="checkbox" checked />
+                  <span>Poção HP</span>
+                </label>
+                <button type="button" class="keybind-btn" data-keybind="hpKey">Q</button>
+              </div>
+              <div class="potion-row">
+                <label class="toggle-row">
+                  <input id="mpEnabledCheckbox" type="checkbox" checked />
+                  <span>Poção MP</span>
+                </label>
+                <button type="button" class="keybind-btn" data-keybind="mpKey">W</button>
+              </div>
             </div>
           </div>
 
@@ -288,7 +556,7 @@
               <input id="stopOnFailureCheckbox" type="checkbox" />
               <span>Sair imediatamente em caso de falha / derrota</span>
             </label>
-            <label class="toggle-row">
+            <label id="recordTelemetryRow" class="toggle-row" data-dev-only="true" hidden>
               <input id="recordTelemetryCheckbox" type="checkbox" />
               <span>Gravar telemetria durante a automação (diagnóstico)</span>
             </label>
@@ -296,9 +564,16 @@
 
           <div class="actions">
             <button id="startBtn" class="btn primary">Iniciar Automação</button>
+            <button id="pauseBtn" class="btn secondary" disabled>Pausar</button>
             <button id="stopBtn" class="btn danger" disabled>Parar</button>
           </div>
-          <div class="actions">
+          <div id="applyConfigRow" class="actions" hidden>
+            <button id="applyConfigBtn" type="button" class="btn primary" disabled>
+              Aplicar alterações
+            </button>
+          </div>
+          <div id="applyConfigHint" class="apply-hint" hidden></div>
+          <div id="recordActionsRow" class="actions" data-dev-only="true" hidden>
             <button id="recordBtn" class="btn secondary">Gravar RunRecording (Mapa Atual)</button>
           </div>
         </div>
@@ -332,11 +607,49 @@
           <div id="logsBox" class="logs"></div>
         </div>
 
-        <div class="card">
+        <div id="diagnosticsCard" class="card" data-dev-only="true" hidden>
           <h2>Diagnósticos & Evidências de Falha (artifacts/)</h2>
           <div id="diagList" class="diag-list">
             <div class="muted">Carregando artefatos...</div>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="tutorialModal"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="tutorialModalTitle"
+      hidden
+    >
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div>
+            <div id="tutorialStepIndicator" class="modal-step-indicator">
+              Passo 1 de 5
+            </div>
+            <h2 id="tutorialModalTitle" class="modal-title"></h2>
+          </div>
+          <button
+            id="tutorialCloseBtn"
+            type="button"
+            class="modal-close"
+            aria-label="Fechar tutorial"
+          >
+            &times;
+          </button>
+        </div>
+        <div id="tutorialStepDots" class="modal-dots" aria-hidden="true"></div>
+        <div id="tutorialModalBody" class="modal-body"></div>
+        <div class="modal-footer">
+          <button id="tutorialPrevBtn" type="button" class="btn secondary">
+            Anterior
+          </button>
+          <button id="tutorialNextBtn" type="button" class="btn primary">
+            Próximo
+          </button>
         </div>
       </div>
     </div>
@@ -350,7 +663,26 @@
         "trial-forest": false,
         calnat: true,
       };
-      const selectedChars = new Set(["lass"]);
+      let selectedCharacterId = "lass";
+      let defaultKeybindings = {
+        left: "ArrowLeft",
+        right: "ArrowRight",
+        up: "ArrowUp",
+        down: "ArrowDown",
+        hpKey: "KeyQ",
+        hpEnabled: true,
+        mpKey: "KeyW",
+        mpEnabled: true,
+      };
+      let currentKeybindings = { ...defaultKeybindings };
+      let capturingField = null;
+      let settingsLoaded = false;
+      let tutorialSeen = true;
+      let tutorialStepIndex = 0;
+      let isDevMode = false;
+      let currentMode = "idle";
+      let appliedConfigJson = null;
+      let pendingServerApply = false;
 
       const workflowSelect = document.getElementById("workflowSelect");
       const difficultySelect = document.getElementById("difficultySelect");
@@ -360,8 +692,16 @@
       const infiniteCheckbox = document.getElementById("infiniteCheckbox");
       const stopOnFailureCheckbox = document.getElementById("stopOnFailureCheckbox");
       const recordTelemetryCheckbox = document.getElementById("recordTelemetryCheckbox");
+      const hpEnabledCheckbox = document.getElementById("hpEnabledCheckbox");
+      const mpEnabledCheckbox = document.getElementById("mpEnabledCheckbox");
+      const resetKeybindingsBtn = document.getElementById("resetKeybindingsBtn");
+      const keybindButtons = Array.from(document.querySelectorAll(".keybind-btn"));
       const startBtn = document.getElementById("startBtn");
+      const pauseBtn = document.getElementById("pauseBtn");
       const stopBtn = document.getElementById("stopBtn");
+      const applyConfigRow = document.getElementById("applyConfigRow");
+      const applyConfigBtn = document.getElementById("applyConfigBtn");
+      const applyConfigHint = document.getElementById("applyConfigHint");
       const recordBtn = document.getElementById("recordBtn");
       const statusDot = document.getElementById("statusDot");
       const statusText = document.getElementById("statusText");
@@ -371,20 +711,160 @@
       const statVictories = document.getElementById("statVictories");
       const statDefeats = document.getElementById("statDefeats");
       const statFailures = document.getElementById("statFailures");
+      const tutorialBtn = document.getElementById("tutorialBtn");
+      const tutorialModal = document.getElementById("tutorialModal");
+      const tutorialStepIndicator = document.getElementById("tutorialStepIndicator");
+      const tutorialModalTitle = document.getElementById("tutorialModalTitle");
+      const tutorialStepDots = document.getElementById("tutorialStepDots");
+      const tutorialModalBody = document.getElementById("tutorialModalBody");
+      const tutorialCloseBtn = document.getElementById("tutorialCloseBtn");
+      const tutorialPrevBtn = document.getElementById("tutorialPrevBtn");
+      const tutorialNextBtn = document.getElementById("tutorialNextBtn");
+
+      const TUTORIAL_STEPS = [
+        {
+          title: "Login inicial",
+          bodyHtml: `
+            <p>Ao iniciar pela primeira vez, o navegador do jogo abre automaticamente no lobby para você entrar na sua conta.</p>
+            <ul>
+              <li><strong>Sessão persistente:</strong> seu login fica salvo no perfil isolado do aplicativo, sem precisar autenticar toda vez.</li>
+              <li><strong>Primeiro acesso:</strong> faça login normalmente na janela do jogo; a automação assume assim que o lobby estiver pronto.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Configurar execução",
+          bodyHtml: `
+            <p>Defina exatamente o que deseja farmar no painel lateral esquerdo antes de clicar em <strong>Iniciar Automação</strong>:</p>
+            <ul>
+              <li><strong>Mapa / Workflow:</strong> selecione a missão ou dungeon desejada.</li>
+              <li><strong>Character único:</strong> clique no chip do personagem para selecioná-lo exclusivamente.</li>
+              <li><strong>Dificuldade e repetições:</strong> escolha a dificuldade e o total de runs, ou marque <strong>Rodar infinito</strong>.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Teclas (Keybindings)",
+          bodyHtml: `
+            <p>Configure suas teclas de movimento e poções para coincidir com o layout da sua conta:</p>
+            <ul>
+              <li><strong>Padrão pronto para uso:</strong> setas (<kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd>) para movimento, <kbd>Q</kbd> para Poção HP e <kbd>W</kbd> para Poção MP.</li>
+              <li><strong>Captura personalizada:</strong> clique em qualquer botão de tecla e pressione a tecla desejada (<kbd>Esc</kbd> cancela).</li>
+              <li><strong>Poções opcionais e reset:</strong> ative/desative cada poção individualmente ou use <strong>Restaurar padrão</strong>. Tudo é salvo automaticamente em <strong>UserSettings</strong>.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Controle durante a gameplay",
+          bodyHtml: `
+            <p>Gerencie a execução com segurança sem perder o progresso da fase atual:</p>
+            <ul>
+              <li><strong>Pausar / Retomar:</strong> termina a fase atual e aguarda no lobby sem fechar o jogo para você mexer na conta livremente.</li>
+              <li><strong>Aplicar alterações:</strong> troque Mapa (Workflow), Character, dificuldade, repetições ou Keybindings com o jogo aberto (rodando ou pausado) sem reiniciar o navegador.</li>
+              <li><strong>Parar:</strong> conclui a fase atual antes de fechar o navegador. Um 2º clique ativa <strong>Forçar parada agora</strong> para encerrar imediatamente em emergências.</li>
+            </ul>
+          `,
+        },
+        {
+          title: "Boas práticas",
+          bodyHtml: `
+            <p>Alguns cuidados simples garantem execuções estáveis do início ao fim:</p>
+            <ul>
+              <li><strong>Não minimize a janela do jogo:</strong> mantenha a janela visível, com foco e resolução padrão durante o farm.</li>
+              <li><strong>Fechamento automático:</strong> ao terminar todas as repetições configuradas, o navegador fecha sozinho para liberar recursos.</li>
+              <li><strong>Sempre à mão:</strong> você pode reabrir este guia a qualquer momento clicando no botão <strong>Como usar</strong> no cabeçalho.</li>
+            </ul>
+          `,
+        },
+      ];
+
+      function isTutorialOpen() {
+        return !tutorialModal.hidden;
+      }
+
+      function renderTutorialStep() {
+        const total = TUTORIAL_STEPS.length;
+        const step = TUTORIAL_STEPS[tutorialStepIndex] || TUTORIAL_STEPS[0];
+        tutorialStepIndicator.textContent = `Passo ${tutorialStepIndex + 1} de ${total}`;
+        tutorialModalTitle.textContent = step.title;
+        tutorialModalBody.innerHTML = step.bodyHtml;
+        tutorialPrevBtn.disabled = tutorialStepIndex === 0;
+        tutorialNextBtn.textContent =
+          tutorialStepIndex === total - 1 ? "Concluir" : "Próximo";
+
+        tutorialStepDots.innerHTML = "";
+        for (let i = 0; i < total; i += 1) {
+          const dot = document.createElement("span");
+          dot.className =
+            "modal-dot" +
+            (i === tutorialStepIndex
+              ? " active"
+              : i < tutorialStepIndex
+                ? " done"
+                : "");
+          tutorialStepDots.appendChild(dot);
+        }
+      }
+
+      function openTutorial(startIndex = 0) {
+        if (capturingField) {
+          capturingField = null;
+          renderKeybindings();
+        }
+        tutorialStepIndex = Math.max(
+          0,
+          Math.min(startIndex, TUTORIAL_STEPS.length - 1),
+        );
+        renderTutorialStep();
+        tutorialModal.hidden = false;
+        tutorialNextBtn.focus();
+      }
+
+      async function persistTutorialSeen() {
+        if (tutorialSeen) {
+          return;
+        }
+        tutorialSeen = true;
+        try {
+          const res = await fetch("/api/settings", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ tutorialSeen: true }),
+          });
+          if (!res.ok) {
+            appendLog("warn", "Não foi possível salvar estado do tutorial.");
+          }
+        } catch {
+          appendLog("warn", "Erro de conexão ao salvar estado do tutorial.");
+        }
+      }
+
+      function closeTutorial() {
+        if (!isTutorialOpen()) {
+          return;
+        }
+        tutorialModal.hidden = true;
+        void persistTutorialSeen();
+      }
 
       function renderChips() {
         charChipsEl.innerHTML = "";
         for (const id of ALL_CHARS) {
-          const el = document.createElement("div");
-          el.className = "chip" + (selectedChars.has(id) ? " active" : "");
+          const isSelected = selectedCharacterId === id;
+          const el = document.createElement("button");
+          el.type = "button";
+          el.className = "chip" + (isSelected ? " active" : "");
+          el.dataset.characterId = id;
+          el.setAttribute("role", "radio");
+          el.setAttribute("aria-checked", String(isSelected));
           el.textContent = id.charAt(0).toUpperCase() + id.slice(1);
           el.onclick = () => {
-            if (selectedChars.has(id) && selectedChars.size > 1) {
-              selectedChars.delete(id);
-            } else {
-              selectedChars.add(id);
+            if (selectedCharacterId === id) {
+              return;
             }
+            selectedCharacterId = id;
             renderChips();
+            handleConfigChanged();
           };
           charChipsEl.appendChild(el);
         }
@@ -402,20 +882,123 @@
       }
 
       function setModeUi(mode) {
+        currentMode = mode;
         const busy = mode !== "idle";
         startBtn.disabled = busy;
         recordBtn.disabled = busy;
         stopBtn.disabled = !busy;
+
+        if (mode === "paused") {
+          pauseBtn.disabled = false;
+          pauseBtn.textContent = "Retomar";
+        } else if (mode === "running") {
+          pauseBtn.disabled = false;
+          pauseBtn.textContent = "Pausar";
+        } else if (mode === "pausing") {
+          pauseBtn.disabled = true;
+          pauseBtn.textContent = "Pausando...";
+        } else {
+          pauseBtn.disabled = true;
+          pauseBtn.textContent = "Pausar";
+        }
+
+        const isStopping = mode === "stopping";
+        stopBtn.textContent = isStopping ? "Forçar parada agora" : "Parar";
+        stopBtn.classList.toggle("force-stop", isStopping);
+
         statusDot.className = "dot" + (busy ? ` ${mode}` : "");
-        statusText.textContent =
-          mode === "running"
-            ? "Executando"
-            : mode === "recording"
-              ? "Gravando RunRecording"
-              : "Ocioso";
+        const statusLabels = {
+          idle: "Ocioso",
+          running: "Executando",
+          pausing: "Pausando após esta run...",
+          paused: "Pausado",
+          stopping: "Parando após esta run...",
+          recording: "Gravando RunRecording",
+        };
+        statusText.textContent = statusLabels[mode] || "Ocioso";
+
+        if (mode === "idle") {
+          appliedConfigJson = null;
+          pendingServerApply = false;
+        } else if (isActiveHotSwapMode(mode) && appliedConfigJson === null) {
+          appliedConfigJson = JSON.stringify(getCurrentFormConfig());
+        }
+        updateApplyConfigUi();
+      }
+
+      function isActiveHotSwapMode(mode) {
+        return mode === "running" || mode === "pausing" || mode === "paused";
+      }
+
+      function getCurrentFormConfig() {
+        return {
+          workflow: workflowSelect.value,
+          characterId: selectedCharacterId,
+          difficulty: difficultySelect.value,
+          maxRuns: Math.max(1, Number.parseInt(maxRunsInput.value, 10) || 1),
+          retries: Math.max(0, Number.parseInt(retriesInput.value, 10) || 0),
+          infinite: infiniteCheckbox.checked,
+          stopOnFailure: stopOnFailureCheckbox.checked,
+          keybindings: { ...currentKeybindings },
+        };
+      }
+
+      function updateApplyConfigUi() {
+        const active = isActiveHotSwapMode(currentMode);
+        applyConfigRow.hidden = !active;
+        if (!active) {
+          applyConfigBtn.disabled = true;
+          applyConfigHint.hidden = true;
+          applyConfigHint.textContent = "";
+          applyConfigHint.classList.remove("dirty");
+          return;
+        }
+
+        const hasChanges =
+          appliedConfigJson !== null &&
+          JSON.stringify(getCurrentFormConfig()) !== appliedConfigJson;
+        applyConfigBtn.disabled = !hasChanges;
+
+        if (hasChanges) {
+          applyConfigHint.hidden = false;
+          applyConfigHint.classList.add("dirty");
+          applyConfigHint.textContent =
+            "Há alterações pendentes — clique em Aplicar alterações.";
+        } else if (pendingServerApply && currentMode === "paused") {
+          applyConfigHint.hidden = false;
+          applyConfigHint.classList.remove("dirty");
+          applyConfigHint.textContent = "Alterações salvas — clique em Retomar.";
+        } else if (pendingServerApply) {
+          applyConfigHint.hidden = false;
+          applyConfigHint.classList.remove("dirty");
+          applyConfigHint.textContent =
+            "Alterações agendadas para a próxima run.";
+        } else {
+          applyConfigHint.hidden = true;
+          applyConfigHint.classList.remove("dirty");
+          applyConfigHint.textContent = "";
+        }
+      }
+
+      function handleConfigChanged() {
+        if (isActiveHotSwapMode(currentMode)) {
+          updateApplyConfigUi();
+          return;
+        }
+        void saveSettings();
+      }
+
+      function applyDevMode(devMode) {
+        isDevMode = Boolean(devMode);
+        for (const el of document.querySelectorAll('[data-dev-only="true"]')) {
+          el.hidden = !isDevMode;
+        }
       }
 
       async function loadDiagnostics() {
+        if (!isDevMode) {
+          return;
+        }
         try {
           const res = await fetch("/api/diagnostics");
           const data = await res.json();
@@ -443,25 +1026,268 @@
         }
       }
 
+      function formatKeyCode(code) {
+        const labels = {
+          ArrowLeft: "←",
+          ArrowRight: "→",
+          ArrowUp: "↑",
+          ArrowDown: "↓",
+          Space: "Espaço",
+          Quote: "'",
+          Semicolon: ";",
+          Comma: ",",
+          Period: ".",
+          Slash: "/",
+          Minus: "-",
+          Equal: "=",
+          BracketLeft: "[",
+          BracketRight: "]",
+        };
+        if (labels[code]) {
+          return labels[code];
+        }
+        if (/^Key[A-Z]$/.test(code)) {
+          return code.slice(3);
+        }
+        if (/^Digit[0-9]$/.test(code)) {
+          return code.slice(5);
+        }
+        if (/^Numpad[0-9]$/.test(code)) {
+          return `Num ${code.slice(6)}`;
+        }
+        return code;
+      }
+
+      function renderKeybindings() {
+        hpEnabledCheckbox.checked = Boolean(currentKeybindings.hpEnabled);
+        mpEnabledCheckbox.checked = Boolean(currentKeybindings.mpEnabled);
+        for (const btn of keybindButtons) {
+          const field = btn.dataset.keybind;
+          if (!field) continue;
+          const isCapturing = capturingField === field;
+          const isDimmed =
+            (field === "hpKey" && !currentKeybindings.hpEnabled) ||
+            (field === "mpKey" && !currentKeybindings.mpEnabled);
+          btn.classList.toggle("capturing", isCapturing);
+          btn.classList.toggle("dimmed", isDimmed && !isCapturing);
+          btn.textContent = isCapturing
+            ? "Tecla..."
+            : formatKeyCode(currentKeybindings[field]);
+          btn.title = currentKeybindings[field];
+        }
+      }
+
+      async function saveSettings() {
+        if (!settingsLoaded) {
+          return;
+        }
+        const payload = getCurrentFormConfig();
+        try {
+          const res = await fetch("/api/settings", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({ error: "Falha ao salvar configurações" }));
+            appendLog("error", err.error || "Falha ao salvar configurações");
+          }
+        } catch {
+          appendLog("error", "Erro de conexão ao salvar configurações.");
+        }
+      }
+
+      async function loadSettings() {
+        try {
+          const res = await fetch("/api/settings");
+          if (!res.ok) {
+            applyDevMode(false);
+            return;
+          }
+          const data = await res.json();
+          applyDevMode(Boolean(data.isDevMode));
+          if (isDevMode) {
+            void loadDiagnostics();
+          }
+          if (data.defaults && data.defaults.keybindings) {
+            defaultKeybindings = { ...data.defaults.keybindings };
+          }
+          const s = data.settings;
+          if (s) {
+            if (s.keybindings) {
+              currentKeybindings = { ...defaultKeybindings, ...s.keybindings };
+            }
+            if (s.workflow) {
+              workflowSelect.value = s.workflow;
+            }
+            if (s.characterId && ALL_CHARS.includes(s.characterId)) {
+              selectedCharacterId = s.characterId;
+            }
+            syncDifficultyOptions();
+            if (s.difficulty) {
+              difficultySelect.value = s.difficulty;
+              syncDifficultyOptions();
+            }
+            if (typeof s.maxRuns === "number") {
+              maxRunsInput.value = String(s.maxRuns);
+            }
+            if (typeof s.retries === "number") {
+              retriesInput.value = String(s.retries);
+            }
+            infiniteCheckbox.checked = Boolean(s.infinite);
+            maxRunsInput.disabled = infiniteCheckbox.checked;
+            stopOnFailureCheckbox.checked = Boolean(s.stopOnFailure);
+            retriesInput.disabled = stopOnFailureCheckbox.checked;
+            tutorialSeen = Boolean(s.tutorialSeen);
+          }
+        } catch {
+          applyDevMode(false);
+          appendLog("warn", "Não foi possível carregar UserSettings; usando padrão.");
+        } finally {
+          settingsLoaded = true;
+          renderChips();
+          renderKeybindings();
+          if (!tutorialSeen) {
+            openTutorial(0);
+          }
+        }
+      }
+
+      for (const btn of keybindButtons) {
+        btn.onclick = (event) => {
+          event.stopPropagation();
+          const field = btn.dataset.keybind;
+          if (!field) return;
+          capturingField = capturingField === field ? null : field;
+          renderKeybindings();
+        };
+      }
+
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          if (!capturingField) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.code === "Escape") {
+            capturingField = null;
+            renderKeybindings();
+            return;
+          }
+          if (event.code) {
+            currentKeybindings[capturingField] = event.code;
+            capturingField = null;
+            renderKeybindings();
+            handleConfigChanged();
+          }
+        },
+        true,
+      );
+
+      document.addEventListener("click", () => {
+        if (capturingField) {
+          capturingField = null;
+          renderKeybindings();
+        }
+      });
+
+      tutorialBtn.onclick = () => {
+        openTutorial(0);
+      };
+
+      tutorialCloseBtn.onclick = () => {
+        closeTutorial();
+      };
+
+      tutorialModal.onclick = (event) => {
+        if (event.target === tutorialModal) {
+          closeTutorial();
+        }
+      };
+
+      tutorialPrevBtn.onclick = () => {
+        if (tutorialStepIndex > 0) {
+          tutorialStepIndex -= 1;
+          renderTutorialStep();
+        }
+      };
+
+      tutorialNextBtn.onclick = () => {
+        if (tutorialStepIndex < TUTORIAL_STEPS.length - 1) {
+          tutorialStepIndex += 1;
+          renderTutorialStep();
+        } else {
+          closeTutorial();
+        }
+      };
+
+      window.addEventListener("keydown", (event) => {
+        if (event.code === "Escape" && !capturingField && isTutorialOpen()) {
+          event.preventDefault();
+          closeTutorial();
+        }
+      });
+
+      hpEnabledCheckbox.onchange = () => {
+        currentKeybindings.hpEnabled = hpEnabledCheckbox.checked;
+        renderKeybindings();
+        handleConfigChanged();
+      };
+
+      mpEnabledCheckbox.onchange = () => {
+        currentKeybindings.mpEnabled = mpEnabledCheckbox.checked;
+        renderKeybindings();
+        handleConfigChanged();
+      };
+
+      resetKeybindingsBtn.onclick = () => {
+        capturingField = null;
+        currentKeybindings = { ...defaultKeybindings };
+        renderKeybindings();
+        handleConfigChanged();
+      };
+
       infiniteCheckbox.onchange = () => {
         maxRunsInput.disabled = infiniteCheckbox.checked;
+        handleConfigChanged();
       };
 
       stopOnFailureCheckbox.onchange = () => {
         retriesInput.disabled = stopOnFailureCheckbox.checked;
+        handleConfigChanged();
+      };
+
+      maxRunsInput.onchange = () => {
+        handleConfigChanged();
+      };
+
+      maxRunsInput.oninput = () => {
+        if (isActiveHotSwapMode(currentMode)) {
+          updateApplyConfigUi();
+        }
+      };
+
+      retriesInput.onchange = () => {
+        handleConfigChanged();
+      };
+
+      retriesInput.oninput = () => {
+        if (isActiveHotSwapMode(currentMode)) {
+          updateApplyConfigUi();
+        }
+      };
+
+      difficultySelect.onchange = () => {
+        handleConfigChanged();
       };
 
       startBtn.onclick = async () => {
+        const currentConfig = getCurrentFormConfig();
         const payload = {
-          workflow: document.getElementById("workflowSelect").value,
-          characters: [...selectedChars],
-          maxRuns: Number(maxRunsInput.value) || 1,
-          infinite: infiniteCheckbox.checked,
-          retries: Number(retriesInput.value) || 2,
-          stopOnFailure: stopOnFailureCheckbox.checked,
-          recordTelemetry: recordTelemetryCheckbox.checked,
-          difficulty: document.getElementById("difficultySelect").value,
-          keymap: document.getElementById("keymapSelect").value,
+          ...currentConfig,
+          recordTelemetry: isDevMode && recordTelemetryCheckbox.checked,
         };
         const res = await fetch("/api/start", {
           method: "POST",
@@ -471,13 +1297,36 @@
         if (!res.ok) {
           const err = await res.json().catch(() => ({ error: "Falha ao iniciar" }));
           appendLog("error", err.error || "Falha ao iniciar");
+          return;
         }
+        appliedConfigJson = JSON.stringify(currentConfig);
+        pendingServerApply = false;
+        updateApplyConfigUi();
+      };
+
+      applyConfigBtn.onclick = async () => {
+        const nextConfig = getCurrentFormConfig();
+        const res = await fetch("/api/apply-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(nextConfig),
+        });
+        if (!res.ok) {
+          const err = await res
+            .json()
+            .catch(() => ({ error: "Falha ao aplicar alterações" }));
+          appendLog("error", err.error || "Falha ao aplicar alterações");
+          return;
+        }
+        appliedConfigJson = JSON.stringify(nextConfig);
+        pendingServerApply = true;
+        updateApplyConfigUi();
       };
 
       recordBtn.onclick = async () => {
         const payload = {
           workflow: document.getElementById("workflowSelect").value,
-          character: [...selectedChars][0] || "lass",
+          character: selectedCharacterId,
         };
         const res = await fetch("/api/record", {
           method: "POST",
@@ -490,8 +1339,18 @@
         }
       };
 
+      pauseBtn.onclick = async () => {
+        const endpoint = currentMode === "paused" ? "/api/resume" : "/api/pause";
+        const res = await fetch(endpoint, { method: "POST" });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: "Falha ao pausar/retomar" }));
+          appendLog("error", err.error || "Falha ao pausar/retomar");
+        }
+      };
+
       stopBtn.onclick = async () => {
-        await fetch("/api/stop", { method: "POST" });
+        const endpoint = currentMode === "stopping" ? "/api/force-stop" : "/api/stop";
+        await fetch(endpoint, { method: "POST" });
       };
 
       const evtSource = new EventSource("/api/events");
@@ -502,6 +1361,10 @@
           if (msg.mode === "idle") {
             loadDiagnostics();
           }
+        }
+        if (msg.kind === "config") {
+          pendingServerApply = Boolean(msg.pending);
+          updateApplyConfigUi();
         }
         if (msg.kind === "log") {
           appendLog(msg.level, msg.message);
@@ -539,11 +1402,15 @@
         }
       }
 
-      workflowSelect.onchange = syncDifficultyOptions;
+      workflowSelect.onchange = () => {
+        syncDifficultyOptions();
+        handleConfigChanged();
+      };
 
       renderChips();
+      renderKeybindings();
       syncDifficultyOptions();
-      loadDiagnostics();
+      void loadSettings();
     </script>
   </body>
 </html>

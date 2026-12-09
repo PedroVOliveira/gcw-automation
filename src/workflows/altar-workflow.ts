@@ -22,6 +22,14 @@ import {
 const LABEL = "Altar da Ruina";
 const COMBAT_TICK_MS = 80;
 const DEFEAT_CONFIRM_MS = 4_000;
+const PORTAL_STALL_TICKS_BEFORE_HOP = 10;
+const PORTAL_STALL_MIN_DELTA_X = 0.04;
+
+interface PortalClimbState {
+  anchorX: number | null;
+  stalledTicks: number;
+  jumpAttempts: number;
+}
 
 export class AltarWorkflow implements Workflow {
   public readonly name = WorkflowName.Altar;
@@ -83,6 +91,17 @@ export class AltarWorkflow implements Workflow {
     const deadline = Date.now() + BERKAS_CONSTANTS.combatTimeoutMs;
     let zeroHpSince: number | null = null;
     let lastLoggedStage: number | null = null;
+    const climbState: PortalClimbState = {
+      anchorX: null,
+      stalledTicks: 0,
+      jumpAttempts: 0,
+    };
+
+    const resetClimbState = (): void => {
+      climbState.anchorX = null;
+      climbState.stalledTicks = 0;
+      climbState.jumpAttempts = 0;
+    };
 
     while (Date.now() < deadline) {
       if (isAborted()) {
@@ -96,6 +115,7 @@ export class AltarWorkflow implements Workflow {
 
       if (snap.stage !== null && snap.stage !== lastLoggedStage) {
         lastLoggedStage = snap.stage;
+        resetClimbState();
         await combat.releaseMovementKeys();
         console.log(`[${LABEL}] Stage ${snap.stage} ativo.`);
       }
@@ -125,6 +145,7 @@ export class AltarWorkflow implements Workflow {
             : null;
         const target = bossTarget ?? pickNearestMonster(snap.player, living);
         if (target) {
+          resetClimbState();
           await combat.tickAgainstTarget(snap, target);
           await page.waitForTimeout(COMBAT_TICK_MS);
           continue;
@@ -140,6 +161,7 @@ export class AltarWorkflow implements Workflow {
             snap.player.y,
             portalX,
             portalY,
+            climbState,
           );
           await page.waitForTimeout(COMBAT_TICK_MS);
           continue;
@@ -160,10 +182,41 @@ export class AltarWorkflow implements Workflow {
     playerY: number,
     portalX: number,
     portalY: number,
+    climbState: PortalClimbState,
   ): Promise<void> {
     const { page, character } = ctx;
 
     if (playerY >= portalY - 0.12) {
+      const deltaX = portalX - playerX;
+      if (Math.abs(deltaX) > ALTAR_CONSTANTS.portalToleranceX) {
+        if (
+          climbState.anchorX === null ||
+          Math.abs(playerX - climbState.anchorX) >= PORTAL_STALL_MIN_DELTA_X
+        ) {
+          climbState.anchorX = playerX;
+          climbState.stalledTicks = 0;
+        } else {
+          climbState.stalledTicks += 1;
+        }
+
+        if (climbState.stalledTicks >= PORTAL_STALL_TICKS_BEFORE_HOP) {
+          climbState.stalledTicks = 0;
+          climbState.anchorX = playerX;
+          const dirKey =
+            deltaX > 0
+              ? character.combatProfile.movement.right
+              : character.combatProfile.movement.left;
+          await combat.holdKey(dirKey);
+          await combat.tapKey(character.combatProfile.movement.up, 200);
+          await page.waitForTimeout(260);
+          await combat.releaseKey(dirKey);
+          return;
+        }
+      } else {
+        climbState.anchorX = null;
+        climbState.stalledTicks = 0;
+      }
+
       await combat.moveTowardX(
         playerX,
         portalX,
@@ -172,6 +225,9 @@ export class AltarWorkflow implements Workflow {
       );
       return;
     }
+
+    climbState.anchorX = null;
+    climbState.stalledTicks = 0;
 
     if (playerY < portalY - 0.45) {
       await combat.moveToPoint(
@@ -186,14 +242,20 @@ export class AltarWorkflow implements Workflow {
       return;
     }
 
-    const takeoffX = portalX - 0.35;
+    const useWideTakeoff = climbState.jumpAttempts % 2 === 1;
+    const takeoffX = portalX - (useWideTakeoff ? 0.52 : 0.35);
     if (playerX < takeoffX - 0.14 || playerX > takeoffX + 0.14) {
       await combat.moveTowardX(playerX, takeoffX, 0.12, false);
       return;
     }
 
+    climbState.jumpAttempts += 1;
     await combat.holdKey(character.combatProfile.movement.right);
     await combat.tapKey(character.combatProfile.movement.up, 200);
+    if (useWideTakeoff) {
+      await page.waitForTimeout(140);
+      await combat.tapKey(character.combatProfile.movement.up, 180);
+    }
     await page.waitForTimeout(320);
     await combat.releaseKey(character.combatProfile.movement.right);
   }

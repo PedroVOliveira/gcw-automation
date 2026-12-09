@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { BrowserContext, Page } from "playwright";
 import { launchPersistentGameBrowser } from "../core/browser.js";
 import {
   DifficultyPreset,
@@ -11,10 +12,22 @@ import {
   StopConditionKind,
   WorkflowName,
 } from "../core/constants.js";
-import type { ExecutionPlanItem } from "../core/domain.js";
+import {
+  keybindingsFromPreset,
+  type ExecutionPlanItem,
+  type Keybindings,
+  type Workflow,
+} from "../core/domain.js";
 import { StateSensor } from "../core/state-sensor.js";
 import {
+  DEFAULT_USER_SETTINGS,
+  loadUserSettings,
+  updateUserSettings,
+  UserSettingsValidationError,
+} from "../core/user-settings.js";
+import {
   runExecutionPlanItem,
+  type RunBoundaryAction,
   type RunnerProgressEvent,
 } from "../core/workflow-runner.js";
 import { SessionRecorder } from "../recorder/session-recorder.js";
@@ -24,43 +37,132 @@ const UI_HOST = "127.0.0.1";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_HTML_PATH = path.join(CURRENT_DIR, "dashboard.html");
 
-type ControllerMode = "idle" | "running" | "recording";
+export type ControllerMode =
+  | "idle"
+  | "running"
+  | "pausing"
+  | "paused"
+  | "stopping"
+  | "recording";
 
-interface StartRequestBody {
+export interface SessionControlContext {
+  readonly isAborted: () => boolean;
+  readonly shouldStopAfterRun: () => boolean;
+  readonly onRunBoundary: () => Promise<RunBoundaryAction>;
+  readonly onAbort: (listener: () => void) => () => void;
+  readonly emitProgress: (event: RunnerProgressEvent) => void;
+}
+
+export interface AutomationBrowserSession {
+  readonly context: BrowserContext;
+  readonly page: Page;
+  readonly sensor: StateSensor;
+  readonly close: () => Promise<void>;
+  readonly workflowOverride?: Workflow;
+  readonly resolveWorkflowOverride?: (workflow: WorkflowName) => Workflow;
+}
+
+export interface UiAutomationRequest {
   readonly workflow: WorkflowName;
-  readonly characters: readonly string[];
+  readonly characterId: string;
   readonly maxRuns: number;
   readonly infinite: boolean;
   readonly retries: number;
   readonly stopOnFailure: boolean;
   readonly recordTelemetry?: boolean;
   readonly difficulty: DifficultyPreset;
-  readonly keymap: KeymapPreset;
+  readonly keymap?: KeymapPreset;
+  readonly keybindings: Keybindings;
 }
 
-interface RecordRequestBody {
+export interface RecordRequestBody {
   readonly workflow: string;
   readonly character: string;
 }
 
-const sseClients = new Set<ServerResponse>();
-let mode: ControllerMode = "idle";
-let aborted = false;
-let stopRecordingCallback: (() => Promise<void>) | null = null;
-
-function broadcast(payload: Record<string, unknown>): void {
-  const frame = `data: ${JSON.stringify(payload)}\n\n`;
-  for (const res of sseClients) {
-    res.write(frame);
-  }
+export interface UiServerOptions {
+  readonly dataDir?: string;
+  readonly isPackaged?: boolean;
+  readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
+  readonly runAutomation?: (
+    request: UiAutomationRequest,
+    control: SessionControlContext,
+  ) => Promise<void>;
+  readonly createSession?: (
+    request: UiAutomationRequest,
+    control: SessionControlContext,
+  ) => Promise<AutomationBrowserSession>;
 }
 
-function setMode(nextMode: ControllerMode): void {
-  mode = nextMode;
-  broadcast({ kind: "status", mode });
+interface StartRequestBody {
+  readonly workflow: WorkflowName;
+  readonly characterId?: string;
+  readonly characters?: readonly string[];
+  readonly maxRuns: number;
+  readonly infinite: boolean;
+  readonly retries: number;
+  readonly stopOnFailure: boolean;
+  readonly recordTelemetry?: boolean;
+  readonly difficulty: DifficultyPreset;
+  readonly keymap?: KeymapPreset;
+  readonly keybindings?: Keybindings;
+}
+
+function keybindingsEqual(a: Keybindings, b: Keybindings): boolean {
+  return (
+    a.left === b.left &&
+    a.right === b.right &&
+    a.up === b.up &&
+    a.down === b.down &&
+    a.hpKey === b.hpKey &&
+    a.hpEnabled === b.hpEnabled &&
+    a.mpKey === b.mpKey &&
+    a.mpEnabled === b.mpEnabled
+  );
+}
+
+function resolveSelectedCharacterId(body: StartRequestBody): string | null {
+  const candidate = body.characterId ?? body.characters?.[0];
+  const trimmed = candidate?.trim();
+  return trimmed ? trimmed : null;
+}
+
+function resolveIsDevMode(options?: UiServerOptions): boolean {
+  const isPackaged =
+    options?.isPackaged ?? process.env.GCW_PACKAGED === "1";
+  return !isPackaged;
+}
+
+async function resolveRunKeybindings(
+  body: StartRequestBody,
+  dataDir?: string,
+): Promise<Keybindings> {
+  if (body.keybindings) {
+    return body.keybindings;
+  }
+  if (body.keymap) {
+    return keybindingsFromPreset(body.keymap);
+  }
+  const settings = await loadUserSettings(dataDir);
+  return settings.keybindings;
+}
+
+export interface UiApp {
+  readonly handleRequest: (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ) => Promise<void>;
+  readonly close: () => Promise<void>;
+}
+
+export interface UiServerInstance {
+  readonly server: http.Server;
+  readonly request: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+  readonly close: () => Promise<void>;
 }
 
 let consoleBridgeInstalled = false;
+const consoleBroadcasters = new Set<(payload: Record<string, unknown>) => void>();
 
 function installConsoleBridge(): void {
   if (consoleBridgeInstalled) {
@@ -72,17 +174,28 @@ function installConsoleBridge(): void {
   const originalWarn = console.warn.bind(console);
   const originalError = console.error.bind(console);
 
+  const emitLog = (level: string, args: readonly unknown[]): void => {
+    const payload = {
+      kind: "log",
+      level,
+      message: args.map(String).join(" "),
+    };
+    for (const broadcast of consoleBroadcasters) {
+      broadcast(payload);
+    }
+  };
+
   console.log = (...args: unknown[]): void => {
     originalLog(...args);
-    broadcast({ kind: "log", level: "info", message: args.map(String).join(" ") });
+    emitLog("info", args);
   };
   console.warn = (...args: unknown[]): void => {
     originalWarn(...args);
-    broadcast({ kind: "log", level: "warn", message: args.map(String).join(" ") });
+    emitLog("warn", args);
   };
   console.error = (...args: unknown[]): void => {
     originalError(...args);
-    broadcast({ kind: "log", level: "error", message: args.map(String).join(" ") });
+    emitLog("error", args);
   };
 }
 
@@ -131,200 +244,666 @@ async function listArtifacts(): Promise<
   }
 }
 
-async function startAutomation(body: StartRequestBody): Promise<void> {
-  aborted = false;
-  setMode("running");
+export function createUiApp(options: UiServerOptions = {}): UiApp {
+  const sseClients = new Set<ServerResponse>();
+  let mode: ControllerMode = "idle";
+  let aborted = false;
+  let stopAfterRunRequested = false;
+  let pauseRequested = false;
+  let pauseWaiter: ((action: RunBoundaryAction) => void) | null = null;
+  let activeConfig: UiAutomationRequest | null = null;
+  let pendingConfig: UiAutomationRequest | null = null;
+  const abortListeners = new Set<() => void>();
+  let stopRecordingCallback: (() => Promise<void>) | null = null;
 
-  const session = await launchPersistentGameBrowser();
-  const sensor = new StateSensor(session.page);
-  sensor.attach();
-
-  let autoRecorder: SessionRecorder | null = null;
-  if (body.recordTelemetry) {
-    autoRecorder = new SessionRecorder(session.context, session.page, {
-      workflow: `${body.workflow}-auto`,
-      character: body.characters[0] ?? "roster",
-      startUrl: GAME_LOBBY_URL,
-    });
-    await autoRecorder.start();
-    console.log(
-      `Telemetria da automacao sendo gravada em: ${autoRecorder.getOutputDir()}`,
-    );
-  }
-
-  try {
-    for (const characterId of body.characters) {
-      if (aborted) {
-        break;
-      }
-      const item: ExecutionPlanItem = {
-        characterId,
-        workflow: body.workflow,
-        stopCondition: body.infinite
-          ? { kind: StopConditionKind.UntilDepleted }
-          : {
-              kind: StopConditionKind.MaxRuns,
-              maxRuns: Math.max(1, body.maxRuns),
-            },
-        maxRetries: body.stopOnFailure ? 0 : Math.max(0, body.retries),
-        stopOnFailure: body.stopOnFailure,
-        difficulty: body.difficulty,
-      };
-      const summary = await runExecutionPlanItem(
-        session.context,
-        session.page,
-        sensor,
-        item,
-        body.keymap,
-        () => aborted,
-        {
-          disablePerRunTracing: Boolean(autoRecorder),
-          onEvent: (event: RunnerProgressEvent) => {
-            broadcast({ kind: "progress", ...event });
-          },
-        },
-      );
-      if (body.stopOnFailure && (summary.defeats > 0 || summary.failures > 0)) {
-        break;
-      }
+  const broadcast = (payload: Record<string, unknown>): void => {
+    const frame = `data: ${JSON.stringify(payload)}\n\n`;
+    for (const res of sseClients) {
+      res.write(frame);
     }
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(`Erro na execucao: ${message}`);
-  } finally {
-    if (autoRecorder) {
-      const meta = await autoRecorder.stop();
-      console.log(
-        `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
-      );
-    }
-    await session.close();
-    setMode("idle");
-  }
-}
+  };
+  consoleBroadcasters.add(broadcast);
 
-async function startRecording(body: RecordRequestBody): Promise<void> {
-  aborted = false;
-  setMode("recording");
-
-  const session = await launchPersistentGameBrowser();
-  const recorder = new SessionRecorder(session.context, session.page, {
-    workflow: body.workflow,
-    character: body.character,
-    startUrl: GAME_LOBBY_URL,
-  });
-
-  await recorder.start();
-  console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
-
-  await session.page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
-  await recorder.captureDomSnapshot("initial");
-  await recorder.captureSnapshot("initial");
-
-  let finished = false;
-  const finish = async (): Promise<void> => {
-    if (finished) {
-      return;
-    }
-    finished = true;
-    stopRecordingCallback = null;
-    const metadata = await recorder.stop();
-    await session.close();
-    console.log(
-      `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
-    );
-    setMode("idle");
+  const setMode = (nextMode: ControllerMode): void => {
+    mode = nextMode;
+    broadcast({ kind: "status", mode });
   };
 
-  stopRecordingCallback = finish;
-  session.page.once("close", () => {
-    void finish();
-  });
-}
+  const resolvePauseWaiter = (action: RunBoundaryAction): void => {
+    if (!pauseWaiter) {
+      return;
+    }
+    const resolve = pauseWaiter;
+    pauseWaiter = null;
+    resolve(action);
+  };
 
-async function handleRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-): Promise<void> {
-  const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
+  const notifyAbortListeners = (): void => {
+    for (const listener of Array.from(abortListeners)) {
+      listener();
+    }
+  };
 
-  if (req.method === "GET" && url.pathname === "/") {
-    const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(html);
-    return;
+  const handleRunBoundary = async (): Promise<RunBoundaryAction> => {
+    if (aborted || stopAfterRunRequested) {
+      return "stop";
+    }
+    if (pauseRequested) {
+      setMode("paused");
+      console.log("Sessao pausada no lobby. Aguardando Retomar ou Parar...");
+      return new Promise<RunBoundaryAction>((resolve) => {
+        pauseWaiter = resolve;
+      });
+    }
+    if (pendingConfig !== null) {
+      return "reconfigure";
+    }
+    return "continue";
+  };
+
+  const control: SessionControlContext = {
+    isAborted: () => aborted,
+    shouldStopAfterRun: () => stopAfterRunRequested || aborted,
+    onRunBoundary: handleRunBoundary,
+    onAbort: (listener: () => void) => {
+      abortListeners.add(listener);
+      return () => {
+        abortListeners.delete(listener);
+      };
+    },
+    emitProgress: (event: RunnerProgressEvent) => {
+      broadcast({ kind: "progress", ...event });
+    },
+  };
+
+  async function openDefaultSession(): Promise<AutomationBrowserSession> {
+    const session = await launchPersistentGameBrowser();
+    const sensor = new StateSensor(session.page);
+    sensor.attach();
+    return {
+      context: session.context,
+      page: session.page,
+      sensor,
+      close: () => session.close(),
+    };
   }
 
-  if (req.method === "GET" && url.pathname === "/api/events") {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
-    sseClients.add(res);
-    res.write(`data: ${JSON.stringify({ kind: "status", mode })}\n\n`);
-    req.on("close", () => {
-      sseClients.delete(res);
-    });
-    return;
-  }
+  async function runDefaultAutomation(
+    request: UiAutomationRequest,
+    isDevMode: boolean,
+  ): Promise<void> {
+    const session = options.createSession
+      ? await options.createSession(request, control)
+      : await openDefaultSession();
 
-  if (req.method === "GET" && url.pathname === "/api/diagnostics") {
-    const artifacts = await listArtifacts();
-    sendJson(res, 200, { artifacts });
-    return;
-  }
+    let autoRecorder: SessionRecorder | null = null;
+    if (isDevMode && request.recordTelemetry) {
+      autoRecorder = new SessionRecorder(session.context, session.page, {
+        workflow: `${request.workflow}-auto`,
+        character: request.characterId,
+        startUrl: GAME_LOBBY_URL,
+      });
+      await autoRecorder.start();
+      console.log(
+        `Telemetria da automacao sendo gravada em: ${autoRecorder.getOutputDir()}`,
+      );
+    }
 
-  if (req.method === "GET" && url.pathname === "/api/artifact-image") {
-    const dirName = path.basename(url.searchParams.get("dir") ?? "");
-    const imagePath = path.join(
-      PROJECT_PATHS.artifactsDir,
-      dirName,
-      "failure.png",
-    );
     try {
-      const data = await fs.readFile(imagePath);
-      res.writeHead(200, { "Content-Type": "image/png" });
-      res.end(data);
-    } catch {
-      sendJson(res, 404, { error: "Screenshot nao encontrado" });
+      let currentRequest = request;
+      let completedRunsForTarget = 0;
+      let skipInitialPrepareRoom = false;
+
+      while (!aborted && !stopAfterRunRequested) {
+        activeConfig = currentRequest;
+        const item: ExecutionPlanItem = {
+          characterId: currentRequest.characterId,
+          workflow: currentRequest.workflow,
+          stopCondition: currentRequest.infinite
+            ? { kind: StopConditionKind.UntilDepleted }
+            : {
+                kind: StopConditionKind.MaxRuns,
+                maxRuns: Math.max(1, currentRequest.maxRuns),
+              },
+          maxRetries: currentRequest.stopOnFailure
+            ? 0
+            : Math.max(0, currentRequest.retries),
+          stopOnFailure: currentRequest.stopOnFailure,
+          difficulty: currentRequest.difficulty,
+        };
+        const workflowOverride =
+          session.resolveWorkflowOverride?.(currentRequest.workflow) ??
+          session.workflowOverride;
+
+        const summary = await runExecutionPlanItem(
+          session.context,
+          session.page,
+          session.sensor,
+          item,
+          currentRequest.keybindings,
+          control.isAborted,
+          {
+            disablePerRunTracing: !isDevMode || Boolean(autoRecorder),
+            disableFailureArtifacts: !isDevMode,
+            ...(workflowOverride !== undefined ? { workflowOverride } : {}),
+            initialCompletedRuns: completedRunsForTarget,
+            skipInitialPrepareRoom,
+            shouldStopAfterRun: control.shouldStopAfterRun,
+            onRunBoundary: control.onRunBoundary,
+            onEvent: control.emitProgress,
+          },
+        );
+
+        completedRunsForTarget = summary.completedRuns;
+
+        if (aborted || stopAfterRunRequested) {
+          break;
+        }
+
+        if (pendingConfig === null) {
+          break;
+        }
+
+        if (pauseRequested) {
+          const action = await handleRunBoundary();
+          if (action === "stop" || aborted || stopAfterRunRequested) {
+            break;
+          }
+        }
+
+        const nextRequest = pendingConfig;
+        pendingConfig = null;
+        if (!nextRequest) {
+          break;
+        }
+
+        const targetChanged =
+          nextRequest.workflow !== currentRequest.workflow ||
+          nextRequest.characterId !== currentRequest.characterId;
+        const roomConfigChanged =
+          targetChanged ||
+          nextRequest.difficulty !== currentRequest.difficulty ||
+          !keybindingsEqual(nextRequest.keybindings, currentRequest.keybindings);
+
+        if (targetChanged) {
+          completedRunsForTarget = 0;
+        }
+
+        broadcast({
+          kind: "config",
+          pending: false,
+          applied: true,
+          mode,
+          config: nextRequest,
+        });
+
+        if (
+          !nextRequest.infinite &&
+          completedRunsForTarget >= Math.max(1, nextRequest.maxRuns)
+        ) {
+          console.log(
+            `Meta de ${nextRequest.maxRuns} runs ja atingida para o alvo atual. Encerrando sessao.`,
+          );
+          break;
+        }
+
+        if (roomConfigChanged) {
+          console.log(
+            `Aplicando nova configuracao (${nextRequest.workflow} · ${nextRequest.characterId} · ${nextRequest.difficulty}): retornando ao lobby...`,
+          );
+          await session.page.goto(GAME_LOBBY_URL, {
+            waitUntil: "domcontentloaded",
+          });
+          skipInitialPrepareRoom = false;
+        } else {
+          console.log(
+            `Aplicando ajustes de execucao (${nextRequest.workflow} · ${nextRequest.characterId}) sem retornar ao lobby...`,
+          );
+          skipInitialPrepareRoom =
+            summary.defeats === 0 && summary.failures === 0;
+        }
+
+        currentRequest = nextRequest;
+      }
+    } finally {
+      if (autoRecorder) {
+        const meta = await autoRecorder.stop();
+        console.log(
+          `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
+        );
+      }
+      await session.close().catch(() => {});
     }
-    return;
   }
 
-  if (req.method === "POST" && url.pathname === "/api/start") {
-    if (mode !== "idle") {
-      sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+  async function startAutomation(
+    request: UiAutomationRequest,
+    runner: (
+      request: UiAutomationRequest,
+      control: SessionControlContext,
+    ) => Promise<void>,
+  ): Promise<void> {
+    aborted = false;
+    stopAfterRunRequested = false;
+    pauseRequested = false;
+    pauseWaiter = null;
+    activeConfig = request;
+    pendingConfig = null;
+    setMode("running");
+
+    try {
+      await runner(request, control);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Erro na execucao: ${message}`);
+    } finally {
+      aborted = false;
+      stopAfterRunRequested = false;
+      pauseRequested = false;
+      activeConfig = null;
+      pendingConfig = null;
+      resolvePauseWaiter("stop");
+      setMode("idle");
+    }
+  }
+
+  async function startRecording(body: RecordRequestBody): Promise<void> {
+    aborted = false;
+    setMode("recording");
+
+    const session = await launchPersistentGameBrowser();
+    const recorder = new SessionRecorder(session.context, session.page, {
+      workflow: body.workflow,
+      character: body.character,
+      startUrl: GAME_LOBBY_URL,
+    });
+
+    await recorder.start();
+    console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
+
+    await session.page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
+    await recorder.captureDomSnapshot("initial");
+    await recorder.captureSnapshot("initial");
+
+    let finished = false;
+    const finish = async (): Promise<void> => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      stopRecordingCallback = null;
+      const metadata = await recorder.stop();
+      await session.close().catch(() => {});
+      console.log(
+        `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
+      );
+      setMode("idle");
+    };
+
+    stopRecordingCallback = finish;
+    session.page.once("close", () => {
+      void finish();
+    });
+  }
+
+  async function handleRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
+    const isDevMode = resolveIsDevMode(options);
+
+    if (req.method === "GET" && url.pathname === "/") {
+      const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
       return;
     }
-    const body = await readJsonBody<StartRequestBody>(req);
-    void startAutomation(body);
-    sendJson(res, 200, { ok: true });
-    return;
-  }
 
-  if (req.method === "POST" && url.pathname === "/api/record") {
-    if (mode !== "idle") {
-      sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+    if (req.method === "GET" && url.pathname === "/api/settings") {
+      const settings = await loadUserSettings(options.dataDir);
+      sendJson(res, 200, {
+        settings,
+        defaults: DEFAULT_USER_SETTINGS,
+        isDevMode,
+      });
       return;
     }
-    const body = await readJsonBody<RecordRequestBody>(req);
-    void startRecording(body);
-    sendJson(res, 200, { ok: true });
-    return;
+
+    if (req.method === "PUT" && url.pathname === "/api/settings") {
+      let body: unknown;
+      try {
+        body = await readJsonBody<unknown>(req);
+      } catch {
+        sendJson(res, 400, { error: "JSON invalido no corpo da requisicao." });
+        return;
+      }
+
+      try {
+        const settings = await updateUserSettings(body, options.dataDir);
+        sendJson(res, 200, { settings });
+      } catch (error: unknown) {
+        if (error instanceof UserSettingsValidationError) {
+          sendJson(res, 400, { error: error.message });
+          return;
+        }
+        throw error;
+      }
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/events") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      sseClients.add(res);
+      res.write(`data: ${JSON.stringify({ kind: "status", mode })}\n\n`);
+      req.on("close", () => {
+        sseClients.delete(res);
+      });
+      return;
+    }
+
+    if (isDevMode && req.method === "GET" && url.pathname === "/api/diagnostics") {
+      const artifacts = await listArtifacts();
+      sendJson(res, 200, { artifacts });
+      return;
+    }
+
+    if (isDevMode && req.method === "GET" && url.pathname === "/api/artifact-image") {
+      const dirName = path.basename(url.searchParams.get("dir") ?? "");
+      const imagePath = path.join(
+        PROJECT_PATHS.artifactsDir,
+        dirName,
+        "failure.png",
+      );
+      try {
+        const data = await fs.readFile(imagePath);
+        res.writeHead(200, { "Content-Type": "image/png" });
+        res.end(data);
+      } catch {
+        sendJson(res, 404, { error: "Screenshot nao encontrado" });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/start") {
+      if (mode !== "idle") {
+        sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+        return;
+      }
+      const body = await readJsonBody<StartRequestBody>(req);
+      const characterId = resolveSelectedCharacterId(body);
+      if (!characterId) {
+        sendJson(res, 400, { error: "Selecione um Character valido." });
+        return;
+      }
+      const keybindings = await resolveRunKeybindings(body, options.dataDir);
+      const request: UiAutomationRequest = {
+        workflow: body.workflow,
+        characterId,
+        maxRuns: body.maxRuns,
+        infinite: body.infinite,
+        retries: body.retries,
+        stopOnFailure: body.stopOnFailure,
+        ...(isDevMode && body.recordTelemetry !== undefined
+          ? { recordTelemetry: body.recordTelemetry }
+          : {}),
+        difficulty: body.difficulty,
+        ...(body.keymap !== undefined ? { keymap: body.keymap } : {}),
+        keybindings,
+      };
+      const runner =
+        options.runAutomation ??
+        ((reqPayload: UiAutomationRequest) =>
+          runDefaultAutomation(reqPayload, isDevMode));
+      void startAutomation(request, runner);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (isDevMode && req.method === "POST" && url.pathname === "/api/record") {
+      if (mode !== "idle") {
+        sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
+        return;
+      }
+      const body = await readJsonBody<RecordRequestBody>(req);
+      const recordHandler = options.onStartRecording ?? startRecording;
+      void recordHandler(body);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/pause") {
+      if (mode === "pausing" || mode === "paused") {
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      if (mode !== "running") {
+        sendJson(res, 409, { error: "Nao e possivel pausar no estado atual." });
+        return;
+      }
+      pauseRequested = true;
+      setMode("pausing");
+      console.log("Pausa agendada para o fim da run atual...");
+      sendJson(res, 200, { ok: true, mode });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/resume") {
+      if (mode === "paused") {
+        pauseRequested = false;
+        setMode("running");
+        console.log("Retomando automacao a partir do lobby...");
+        resolvePauseWaiter(pendingConfig !== null ? "reconfigure" : "continue");
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      sendJson(res, 409, { error: "Sessao nao esta pausada." });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/apply-config") {
+      if (mode !== "running" && mode !== "pausing" && mode !== "paused") {
+        sendJson(res, 409, {
+          error: "Nenhuma sessao ativa para aplicar alteracoes.",
+        });
+        return;
+      }
+
+      let rawBody: unknown;
+      try {
+        rawBody = await readJsonBody<unknown>(req);
+      } catch {
+        sendJson(res, 400, { error: "JSON invalido no corpo da requisicao." });
+        return;
+      }
+
+      if (
+        typeof rawBody !== "object" ||
+        rawBody === null ||
+        Array.isArray(rawBody)
+      ) {
+        sendJson(res, 400, {
+          error: "Payload de configuracao deve ser um objeto JSON.",
+        });
+        return;
+      }
+
+      const bodyObj = rawBody as Record<string, unknown>;
+      const settingsPatch: Record<string, unknown> = {};
+      for (const field of [
+        "workflow",
+        "difficulty",
+        "maxRuns",
+        "retries",
+        "infinite",
+        "stopOnFailure",
+        "keybindings",
+      ] as const) {
+        if (field in bodyObj && bodyObj[field] !== undefined) {
+          settingsPatch[field] = bodyObj[field];
+        }
+      }
+      if ("characterId" in bodyObj && bodyObj.characterId !== undefined) {
+        settingsPatch.characterId = bodyObj.characterId;
+      } else if (
+        Array.isArray(bodyObj.characters) &&
+        bodyObj.characters.length > 0
+      ) {
+        settingsPatch.characterId = bodyObj.characters[0];
+      }
+
+      let persistedSettings;
+      try {
+        persistedSettings = await updateUserSettings(
+          settingsPatch,
+          options.dataDir,
+        );
+      } catch (error: unknown) {
+        if (error instanceof UserSettingsValidationError) {
+          sendJson(res, 400, { error: error.message });
+          return;
+        }
+        throw error;
+      }
+
+      const base = pendingConfig ?? activeConfig;
+      pendingConfig = {
+        workflow:
+          "workflow" in settingsPatch
+            ? persistedSettings.workflow
+            : (base?.workflow ?? persistedSettings.workflow),
+        characterId:
+          "characterId" in settingsPatch
+            ? persistedSettings.characterId
+            : (base?.characterId ?? persistedSettings.characterId),
+        difficulty:
+          "difficulty" in settingsPatch
+            ? persistedSettings.difficulty
+            : (base?.difficulty ?? persistedSettings.difficulty),
+        maxRuns:
+          "maxRuns" in settingsPatch
+            ? persistedSettings.maxRuns
+            : (base?.maxRuns ?? persistedSettings.maxRuns),
+        retries:
+          "retries" in settingsPatch
+            ? persistedSettings.retries
+            : (base?.retries ?? persistedSettings.retries),
+        infinite:
+          "infinite" in settingsPatch
+            ? persistedSettings.infinite
+            : (base?.infinite ?? persistedSettings.infinite),
+        stopOnFailure:
+          "stopOnFailure" in settingsPatch
+            ? persistedSettings.stopOnFailure
+            : (base?.stopOnFailure ?? persistedSettings.stopOnFailure),
+        keybindings:
+          "keybindings" in settingsPatch
+            ? persistedSettings.keybindings
+            : (base?.keybindings ?? persistedSettings.keybindings),
+        ...(base?.recordTelemetry !== undefined
+          ? { recordTelemetry: base.recordTelemetry }
+          : {}),
+      };
+
+      broadcast({
+        kind: "config",
+        pending: true,
+        applied: false,
+        mode,
+        config: pendingConfig,
+      });
+
+      if (mode === "paused") {
+        console.log(
+          "Alteracoes de configuracao salvas. Clique em Retomar para aplicar.",
+        );
+      } else {
+        console.log(
+          "Alteracoes de configuracao agendadas para a proxima run...",
+        );
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        mode,
+        pending: true,
+        settings: persistedSettings,
+      });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/stop") {
+      if (mode === "recording") {
+        aborted = true;
+        console.log("Solicitacao de parada da gravacao enviada pelo painel...");
+        if (stopRecordingCallback) {
+          void stopRecordingCallback();
+        }
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      if (mode === "paused") {
+        stopAfterRunRequested = true;
+        pauseRequested = false;
+        setMode("stopping");
+        console.log("Encerrando sessao pausada e fechando navegador...");
+        resolvePauseWaiter("stop");
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      if (mode === "running" || mode === "pausing") {
+        stopAfterRunRequested = true;
+        pauseRequested = false;
+        setMode("stopping");
+        console.log("Parada graciosa agendada para o fim da run atual...");
+        sendJson(res, 200, { ok: true, mode });
+        return;
+      }
+      sendJson(res, 200, { ok: true, mode });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/force-stop") {
+      aborted = true;
+      stopAfterRunRequested = true;
+      pauseRequested = false;
+      console.log("Forcando parada imediata pelo painel...");
+      if (mode !== "idle" && mode !== "stopping") {
+        setMode("stopping");
+      }
+      resolvePauseWaiter("stop");
+      notifyAbortListeners();
+      if (stopRecordingCallback) {
+        void stopRecordingCallback();
+      }
+      sendJson(res, 200, { ok: true, mode });
+      return;
+    }
+
+    sendJson(res, 404, { error: "Rota nao encontrada" });
   }
 
-  if (req.method === "POST" && url.pathname === "/api/stop") {
+  const close = async (): Promise<void> => {
     aborted = true;
-    console.log("Solicitacao de parada enviada pelo painel...");
+    stopAfterRunRequested = true;
+    pauseRequested = false;
+    resolvePauseWaiter("stop");
+    notifyAbortListeners();
+    consoleBroadcasters.delete(broadcast);
     if (stopRecordingCallback) {
-      void stopRecordingCallback();
+      await stopRecordingCallback().catch(() => {});
     }
-    sendJson(res, 200, { ok: true });
-    return;
-  }
+    for (const client of sseClients) {
+      client.end();
+    }
+    sseClients.clear();
+  };
 
-  sendJson(res, 404, { error: "Rota nao encontrada" });
+  return { handleRequest, close };
 }
 
 export interface RunningUiServer {
@@ -333,17 +912,43 @@ export interface RunningUiServer {
   readonly close: () => Promise<void>;
 }
 
-export async function startUiServer(
-  port: number = UI_PORT,
-): Promise<RunningUiServer> {
-  installConsoleBridge();
+export function createUiServer(options: UiServerOptions = {}): UiServerInstance {
+  const app = createUiApp(options);
 
-  const server = http.createServer((req, res) => {
-    void handleRequest(req, res).catch((error: unknown) => {
+  const request = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> => {
+    try {
+      await app.handleRequest(req, res);
+    } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       sendJson(res, 500, { error: message });
-    });
+    }
+  };
+
+  const server = http.createServer((req, res) => {
+    void request(req, res);
   });
+
+  const close = async (): Promise<void> => {
+    await app.close();
+    if (server.listening) {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+    }
+  };
+
+  return { server, request, close };
+}
+
+export async function startUiServer(
+  port: number = UI_PORT,
+  options: UiServerOptions = {},
+): Promise<RunningUiServer> {
+  installConsoleBridge();
+  const { server, close } = createUiServer(options);
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -354,20 +959,6 @@ export async function startUiServer(
   const actualPort =
     address !== null && typeof address === "object" ? address.port : port;
   const url = `http://${UI_HOST}:${actualPort}`;
-
-  const close = async (): Promise<void> => {
-    aborted = true;
-    if (stopRecordingCallback) {
-      await stopRecordingCallback().catch(() => {});
-    }
-    for (const client of sseClients) {
-      client.end();
-    }
-    sseClients.clear();
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
-  };
 
   console.log(`Painel GCW Automation disponivel em: ${url}`);
   return { url, port: actualPort, close };

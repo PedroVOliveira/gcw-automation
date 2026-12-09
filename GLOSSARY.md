@@ -31,3 +31,11 @@ _Avoid_: Job, playlist, rotina, batch
 **RunRecording**:
 Uma captura estruturada do ciclo completo jogado manualmente (início no lobby, partida, retorno ao lobby e reinício) usada para descobrir o comportamento real do jogo antes de codificar um `Workflow`.
 _Avoid_: Log, gravação, dump, trace avulso
+
+**Keybindings**:
+O mapeamento de teclas de movimento e de poções (HP e MP, incluindo ativação/desativação) definido pelo usuário para sobrescrever o padrão do `CombatProfile`.
+_Avoid_: Atalhos, hotkeys, preset de teclas
+
+**UserSettings**:
+As preferências persistidas do usuário no aplicativo, reunindo `Keybindings`, última configuração do painel e estado de exibição do tutorial.
+_Avoid_: Config avulsa, cache, state do painel
