@@ -1,9 +1,11 @@
+import type { Page } from "playwright";
 import { CombatEngine } from "../core/combat-engine.js";
 import {
   BERKAS_CONSTANTS,
   DifficultyPreset,
   GAME_LOBBY_URL,
   MAINTENANCE_CONSTANTS,
+  VIEWPORT,
   WORKFLOW_SUPPORTS_MASTER,
   type WorkflowName,
 } from "../core/constants.js";
@@ -11,6 +13,31 @@ import type { WorkflowExecutionContext } from "../core/domain.js";
 import type { MonsterSnapshot, PlayerSnapshot } from "../core/state-sensor.js";
 
 const ROOM_WAIT_TIMEOUT_MS = 90_000;
+
+export async function clickLogicalPoint(
+  page: Page,
+  x: number,
+  y: number,
+  logicalViewport: { readonly width: number; readonly height: number } = VIEWPORT,
+): Promise<void> {
+  const metrics = await page
+    .evaluate(() => {
+      const scale = window.visualViewport?.scale ?? 1;
+      const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+      return {
+        width: window.innerWidth / safeScale,
+        height: window.innerHeight / safeScale,
+      };
+    })
+    .catch(() => null);
+
+  const scaleX =
+    metrics && metrics.width > 0 ? metrics.width / logicalViewport.width : 1;
+  const scaleY =
+    metrics && metrics.height > 0 ? metrics.height / logicalViewport.height : 1;
+
+  await page.mouse.click(x * scaleX, y * scaleY);
+}
 
 export async function waitIfServerUpdating(
   ctx: WorkflowExecutionContext,
@@ -106,12 +133,11 @@ export async function ensureRoomCharacter(
     `[${label}] Trocando personagem na sala de "${current || "?"}" para "${character.displayName}"...`,
   );
 
-  await page.mouse
-    .click(
-      BERKAS_CONSTANTS.roomCharSwitchPoint.x,
-      BERKAS_CONSTANTS.roomCharSwitchPoint.y,
-    )
-    .catch(() => {});
+  await clickLogicalPoint(
+    page,
+    BERKAS_CONSTANTS.roomCharSwitchPoint.x,
+    BERKAS_CONSTANTS.roomCharSwitchPoint.y,
+  ).catch(() => {});
   await page.waitForTimeout(600);
 
   const charOption = page
@@ -310,7 +336,7 @@ async function selectProgressiveDifficulty(
     }
 
     await dismissNoticeModalIfPresent(ctx);
-    await page.mouse.click(target.x, target.y).catch(() => {});
+    await clickLogicalPoint(page, target.x, target.y).catch(() => {});
     await page.waitForTimeout(400);
 
     if ((sensor.getSnapshot().room?.dif ?? -1) === target.dif) {
@@ -360,7 +386,7 @@ export async function configureRoomBeforeStart(
       if (isAborted() || (sensor.getSnapshot().room?.max ?? 1) <= 1) {
         break;
       }
-      await page.mouse.click(point.x, point.y).catch(() => {});
+      await clickLogicalPoint(page, point.x, point.y).catch(() => {});
       await page.waitForTimeout(350);
     }
   }
@@ -379,7 +405,7 @@ export async function configureRoomBeforeStart(
   const currentDif = sensor.getSnapshot().room?.dif;
   if (currentDif !== targetDiff.dif && !isAborted()) {
     console.log(`[${label}] Selecionando dificuldade "${difficulty}"...`);
-    await page.mouse.click(targetDiff.x, targetDiff.y).catch(() => {});
+    await clickLogicalPoint(page, targetDiff.x, targetDiff.y).catch(() => {});
     await page.waitForTimeout(450);
 
     if ((sensor.getSnapshot().room?.dif ?? -1) !== targetDiff.dif) {
@@ -457,7 +483,7 @@ export async function startMatchFromRoom(
     throw new Error(`A partida de ${label} nao iniciou a tempo.`);
   }
 
-  await page.mouse.click(640, 360).catch(() => {});
+  await clickLogicalPoint(page, 640, 360).catch(() => {});
 }
 
 export async function collectChestAndReturnToRoom(

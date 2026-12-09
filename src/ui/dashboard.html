@@ -1731,6 +1731,9 @@
           '.modal-backdrop, [role="dialog"][aria-modal="true"], dialog[open]',
         );
         for (const modal of modals) {
+          if (window.getComputedStyle(modal).display === "none") {
+            continue;
+          }
           if (modal.tagName === "DIALOG") {
             if (modal.hasAttribute("open") && !modal.hidden) {
               return true;
@@ -1748,7 +1751,7 @@
         if (!desktopBridge) {
           return;
         }
-        const nextVisible = !hasOpenPanelModal();
+        const nextVisible = settingsLoaded && !hasOpenPanelModal();
         if (nextVisible === lastReportedGameVisible) {
           return;
         }
@@ -1782,6 +1785,11 @@
         stageBoundsRafId = window.requestAnimationFrame(syncStageBoundsNow);
       }
 
+      function syncStageBounds() {
+        syncStageBoundsNow();
+        scheduleStageBoundsSync();
+      }
+
       function setSidebarCollapsed(collapsed) {
         sidebarCollapsed = Boolean(collapsed);
         if (mainGrid) {
@@ -1800,8 +1808,7 @@
         if (headerPauseBtn) {
           headerPauseBtn.hidden = !sidebarCollapsed;
         }
-        syncStageBoundsNow();
-        scheduleStageBoundsSync();
+        syncStageBounds();
       }
 
       function initDesktopStage() {
@@ -1851,15 +1858,15 @@
             subtree: true,
             childList: true,
             attributes: true,
-            attributeFilter: ["hidden", "open", "aria-hidden", "class"],
+            attributeFilter: ["hidden", "open", "aria-hidden", "class", "style"],
           });
         }
         window.addEventListener("resize", scheduleStageBoundsSync);
         window.addEventListener("scroll", scheduleStageBoundsSync, {
           passive: true,
         });
-        syncStageBoundsNow();
         syncGameViewVisibility();
+        syncStageBoundsNow();
       }
 
       function renderTutorialStep() {
@@ -2026,19 +2033,24 @@
         }
       }
 
+      function refreshActiveDrawerTab() {
+        if (!isDrawerExpanded) {
+          return;
+        }
+        if (activeDrawerTab === "console" && logsBox) {
+          logsBox.scrollTop = logsBox.scrollHeight;
+        } else if (activeDrawerTab === "diagnostics" && isDevMode) {
+          void loadDiagnostics();
+        }
+      }
+
       function setActiveDrawerTab(tab) {
         if (tab === "diagnostics" && !isDevMode) {
           return;
         }
         activeDrawerTab = tab === "diagnostics" ? "diagnostics" : "console";
         renderDrawerTabs();
-        if (isDrawerExpanded) {
-          if (activeDrawerTab === "console" && logsBox) {
-            logsBox.scrollTop = logsBox.scrollHeight;
-          } else if (activeDrawerTab === "diagnostics" && isDevMode) {
-            void loadDiagnostics();
-          }
-        }
+        refreshActiveDrawerTab();
       }
 
       function setDrawerExpanded(expanded) {
@@ -2056,15 +2068,8 @@
             String(isDrawerExpanded),
           );
         }
-        if (isDrawerExpanded) {
-          if (activeDrawerTab === "console" && logsBox) {
-            logsBox.scrollTop = logsBox.scrollHeight;
-          } else if (activeDrawerTab === "diagnostics" && isDevMode) {
-            void loadDiagnostics();
-          }
-        }
-        syncStageBoundsNow();
-        scheduleStageBoundsSync();
+        refreshActiveDrawerTab();
+        syncStageBounds();
       }
 
       function appendLog(level, message) {
@@ -2378,6 +2383,7 @@
           if (!tutorialSeen) {
             openTutorial(0);
           }
+          syncGameViewVisibility();
         }
       }
 

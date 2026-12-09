@@ -3,13 +3,15 @@ export const TELEMETRY_BINDING_NAME = "__gcwRecordEvent";
 export function buildBrowserTelemetryScript(bindingName: string): string {
   return `
 (() => {
+  window.__gcwActiveRecordBinding = ${JSON.stringify(bindingName)};
   if (window.__gcwTelemetryInstalled) {
     return;
   }
   window.__gcwTelemetryInstalled = true;
 
   const emit = (type, payload) => {
-    const fn = window[${JSON.stringify(bindingName)}];
+    const activeName = window.__gcwActiveRecordBinding;
+    const fn = typeof activeName === "string" ? window[activeName] : undefined;
     if (typeof fn === "function") {
       fn({ type, payload, clientTimestamp: Date.now() }).catch(() => {});
     }

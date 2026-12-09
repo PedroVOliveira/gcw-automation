@@ -43,8 +43,23 @@ const activeBindingHandlers = new WeakMap<
   BrowserContext,
   (message: ClientEventMessage) => void
 >();
-const registeredBindingContexts = new WeakSet<BrowserContext>();
+const contextBindingNames = new WeakMap<BrowserContext, string>();
 const registeredInitScriptContexts = new WeakSet<BrowserContext>();
+let nextBindingId = 0;
+
+function getOrCreateBindingName(context: BrowserContext): {
+  readonly name: string;
+  readonly isNew: boolean;
+} {
+  const existing = contextBindingNames.get(context);
+  if (existing) {
+    return { name: existing, isNew: false };
+  }
+  nextBindingId += 1;
+  const name = `${TELEMETRY_BINDING_NAME}_${nextBindingId}`;
+  contextBindingNames.set(context, name);
+  return { name, isNew: true };
+}
 
 function isAlreadyRegisteredBindingError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
@@ -94,6 +109,7 @@ export class SessionRecorder {
   private writeChain: Promise<void> = Promise.resolve();
   private stopped = false;
   private bindingHandler: ((message: ClientEventMessage) => void) | null = null;
+  private activeBindingName: string | null = null;
   private readonly listenerCleanups: Array<() => void> = [];
 
   constructor(
@@ -139,10 +155,13 @@ export class SessionRecorder {
     };
     activeBindingHandlers.set(this.context, this.bindingHandler);
 
-    if (!registeredBindingContexts.has(this.context)) {
+    const { name: bindingName, isNew } = getOrCreateBindingName(this.context);
+    this.activeBindingName = bindingName;
+
+    if (isNew) {
       try {
         await this.context.exposeBinding(
-          TELEMETRY_BINDING_NAME,
+          bindingName,
           (_source, message: ClientEventMessage) => {
             activeBindingHandlers.get(this.context)?.(message);
           },
@@ -152,10 +171,9 @@ export class SessionRecorder {
           throw error;
         }
       }
-      registeredBindingContexts.add(this.context);
     }
 
-    const telemetryScript = buildBrowserTelemetryScript(TELEMETRY_BINDING_NAME);
+    const telemetryScript = buildBrowserTelemetryScript(bindingName);
     if (!registeredInitScriptContexts.has(this.context)) {
       await this.context.addInitScript(telemetryScript);
       registeredInitScriptContexts.add(this.context);
@@ -280,6 +298,18 @@ export class SessionRecorder {
       activeBindingHandlers.delete(this.context);
     }
     this.bindingHandler = null;
+    if (this.activeBindingName && !this.page.isClosed()) {
+      const expectedName = this.activeBindingName;
+      await this.page
+        .evaluate((name: string) => {
+          const w = window as unknown as Record<string, unknown>;
+          if (w.__gcwActiveRecordBinding === name) {
+            w.__gcwActiveRecordBinding = null;
+          }
+        }, expectedName)
+        .catch(() => {});
+    }
+    this.activeBindingName = null;
 
     const tracePath = path.join(this.outputDir, "trace.zip");
     await this.context.tracing.stop({ path: tracePath }).catch(() => {});
