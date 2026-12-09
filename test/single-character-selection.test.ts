@@ -70,10 +70,13 @@ async function dispatchRequest(
 describe("Ticket 02: Single Character selection in dashboard", () => {
   let app: UiApp;
   let browser: Browser;
+  let tempDataDir: string;
   const executedRequests: UiAutomationRequest[] = [];
 
   before(async () => {
+    tempDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-single-char-"));
     app = createUiApp({
+      dataDir: tempDataDir,
       runAutomation: async (request) => {
         executedRequests.push(request);
       },
@@ -84,6 +87,7 @@ describe("Ticket 02: Single Character selection in dashboard", () => {
   after(async () => {
     await browser.close();
     await app.close();
+    await fs.rm(tempDataDir, { recursive: true, force: true });
   });
 
   it("enforces exclusive single Character selection and single-selection label in the dashboard UI", async () => {
