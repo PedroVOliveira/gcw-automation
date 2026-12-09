@@ -72,6 +72,9 @@ describe("Altar da Ruina stall & failure recovery (run 26 bug)", () => {
         max: 1,
         dif: 3,
         currentChar: "lire",
+        closed: [1, 2, 3],
+        occupiedSlots: [0],
+        totalSlots: 4,
       },
       stage: 1,
       player: {
@@ -168,6 +171,9 @@ describe("Altar da Ruina stall & failure recovery (run 26 bug)", () => {
         max: 1,
         dif: 3,
         currentChar: "lire",
+        closed: [1, 2, 3],
+        occupiedSlots: [0],
+        totalSlots: 4,
       },
       stage: 1,
       player: {

@@ -13,6 +13,9 @@ export interface RoomSnapshot {
   readonly max: number;
   readonly dif: number;
   readonly currentChar: string;
+  readonly closed: readonly number[];
+  readonly occupiedSlots: readonly number[];
+  readonly totalSlots: number;
 }
 
 export interface PlayerSnapshot {
@@ -339,13 +342,48 @@ export class StateSensor {
         ? (rawMembers[0] as Record<string, unknown>)
         : null;
 
+    const closed = Array.isArray(record.closed)
+      ? Array.from(
+          new Set(
+            record.closed.filter(
+              (value): value is number =>
+                typeof value === "number" &&
+                Number.isInteger(value) &&
+                value >= 0,
+            ),
+          ),
+        ).sort((a, b) => a - b)
+      : [];
+
+    const occupiedSlots = Array.from(
+      new Set(
+        rawMembers
+          .filter(
+            (member): member is Record<string, unknown> =>
+              member !== null && typeof member === "object",
+          )
+          .map((member) => member.slot)
+          .filter(
+            (slot): slot is number =>
+              typeof slot === "number" && Number.isInteger(slot) && slot >= 0,
+          ),
+      ),
+    ).sort((a, b) => a - b);
+
+    const max = asNumber(record.max, 4);
+    const highestObservedSlot = Math.max(-1, ...closed, ...occupiedSlots);
+    const totalSlots = Math.max(max + closed.length, highestObservedSlot + 1);
+
     this.room = {
       id: asNumber(record.id),
       dungeon: asString(record.dungeon),
       state: asString(record.state),
-      max: asNumber(record.max, 4),
+      max,
       dif: asNumber(record.dif, 0),
       currentChar: firstMember ? asString(firstMember.char).toLowerCase() : "",
+      closed,
+      occupiedSlots,
+      totalSlots,
     };
   }
 

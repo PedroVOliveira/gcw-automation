@@ -31,6 +31,28 @@ export const GAME_API_PATHS = {
   chestPick: "/api/chest/pick",
 } as const;
 
+export interface LogicalPoint {
+  readonly x: number;
+  readonly y: number;
+}
+
+export const ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY: Readonly<
+  Record<number, Readonly<Record<number, LogicalPoint>>>
+> = {
+  4: {
+    1: { x: 700, y: 165 },
+    2: { x: 318, y: 380 },
+    3: { x: 665, y: 345 },
+  },
+  6: {
+    1: { x: 475, y: 167 },
+    2: { x: 736, y: 168 },
+    3: { x: 242, y: 373 },
+    4: { x: 493, y: 369 },
+    5: { x: 754, y: 388 },
+  },
+};
+
 export const BERKAS_CONSTANTS = {
   dungeonKey: "berkas",
   bossMonsterId: 625,
@@ -48,11 +70,6 @@ export const BERKAS_CONSTANTS = {
   confirmKey: "KeyZ",
   defaultChestKey: "Digit2",
   roomCharSwitchPoint: { x: 454, y: 128 },
-  roomSlotClosePoints: [
-    { x: 700, y: 165 },
-    { x: 318, y: 380 },
-    { x: 665, y: 345 },
-  ],
   difficultyButtons: {
     normal: { x: 941, y: 329, dif: 0 },
     hard: { x: 989, y: 329, dif: 1 },
