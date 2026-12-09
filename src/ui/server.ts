@@ -38,9 +38,20 @@ interface StartRequestBody {
   readonly keymap: KeymapPreset;
 }
 
-interface RecordRequestBody {
+export interface RecordRequestBody {
   readonly workflow: string;
   readonly character: string;
+}
+
+export interface UiServerOptions {
+  readonly isPackaged?: boolean;
+  readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
+}
+
+function resolveIsDevMode(options?: UiServerOptions): boolean {
+  const isPackaged =
+    options?.isPackaged ?? process.env.GCW_PACKAGED === "1";
+  return !isPackaged;
 }
 
 const sseClients = new Set<ServerResponse>();
@@ -131,7 +142,10 @@ async function listArtifacts(): Promise<
   }
 }
 
-async function startAutomation(body: StartRequestBody): Promise<void> {
+async function startAutomation(
+  body: StartRequestBody,
+  isDevMode: boolean,
+): Promise<void> {
   aborted = false;
   setMode("running");
 
@@ -140,7 +154,7 @@ async function startAutomation(body: StartRequestBody): Promise<void> {
   sensor.attach();
 
   let autoRecorder: SessionRecorder | null = null;
-  if (body.recordTelemetry) {
+  if (isDevMode && body.recordTelemetry) {
     autoRecorder = new SessionRecorder(session.context, session.page, {
       workflow: `${body.workflow}-auto`,
       character: body.characters[0] ?? "roster",
@@ -178,7 +192,8 @@ async function startAutomation(body: StartRequestBody): Promise<void> {
         body.keymap,
         () => aborted,
         {
-          disablePerRunTracing: Boolean(autoRecorder),
+          disablePerRunTracing: !isDevMode || Boolean(autoRecorder),
+          disableFailureArtifacts: !isDevMode,
           onEvent: (event: RunnerProgressEvent) => {
             broadcast({ kind: "progress", ...event });
           },
@@ -245,13 +260,20 @@ async function startRecording(body: RecordRequestBody): Promise<void> {
 async function handleRequest(
   req: IncomingMessage,
   res: ServerResponse,
+  options?: UiServerOptions,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
+  const isDevMode = resolveIsDevMode(options);
 
   if (req.method === "GET" && url.pathname === "/") {
     const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(html);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/config") {
+    sendJson(res, 200, { isDevMode });
     return;
   }
 
@@ -269,13 +291,13 @@ async function handleRequest(
     return;
   }
 
-  if (req.method === "GET" && url.pathname === "/api/diagnostics") {
+  if (isDevMode && req.method === "GET" && url.pathname === "/api/diagnostics") {
     const artifacts = await listArtifacts();
     sendJson(res, 200, { artifacts });
     return;
   }
 
-  if (req.method === "GET" && url.pathname === "/api/artifact-image") {
+  if (isDevMode && req.method === "GET" && url.pathname === "/api/artifact-image") {
     const dirName = path.basename(url.searchParams.get("dir") ?? "");
     const imagePath = path.join(
       PROJECT_PATHS.artifactsDir,
@@ -298,18 +320,19 @@ async function handleRequest(
       return;
     }
     const body = await readJsonBody<StartRequestBody>(req);
-    void startAutomation(body);
+    void startAutomation(body, isDevMode);
     sendJson(res, 200, { ok: true });
     return;
   }
 
-  if (req.method === "POST" && url.pathname === "/api/record") {
+  if (isDevMode && req.method === "POST" && url.pathname === "/api/record") {
     if (mode !== "idle") {
       sendJson(res, 409, { error: "Ja existe uma execucao ativa." });
       return;
     }
     const body = await readJsonBody<RecordRequestBody>(req);
-    void startRecording(body);
+    const recordHandler = options?.onStartRecording ?? startRecording;
+    void recordHandler(body);
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -335,11 +358,12 @@ export interface RunningUiServer {
 
 export async function startUiServer(
   port: number = UI_PORT,
+  options?: UiServerOptions,
 ): Promise<RunningUiServer> {
   installConsoleBridge();
 
   const server = http.createServer((req, res) => {
-    void handleRequest(req, res).catch((error: unknown) => {
+    void handleRequest(req, res, options).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       sendJson(res, 500, { error: message });
     });
