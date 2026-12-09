@@ -232,8 +232,21 @@
         flex-direction: column;
         min-width: 0;
       }
+      @media (min-width: 961px) {
+        .stage-column {
+          height: calc(100vh - 94px);
+          min-height: 540px;
+        }
+      }
+      .stage-column > .card {
+        flex: 0 0 auto;
+      }
       .stage-card {
         padding: 10px 12px 12px;
+        flex: 1 1 auto !important;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
       }
       .telemetry-strip {
         display: flex;
@@ -241,6 +254,7 @@
         justify-content: space-between;
         flex-wrap: wrap;
         gap: 10px;
+        flex: 0 0 auto;
         margin: -10px -12px 10px;
         padding: 8px 12px;
         background: linear-gradient(180deg, #1e4254 0%, #132c39 100%);
@@ -345,9 +359,8 @@
       .stage-slot {
         position: relative;
         width: 100%;
-        aspect-ratio: 16 / 9;
-        max-height: calc(100vh - 200px);
-        min-height: 360px;
+        flex: 1 1 auto;
+        min-height: 200px;
         border-radius: 8px;
         border: 1px solid var(--border);
         background:
@@ -358,6 +371,12 @@
         display: flex;
         align-items: center;
         justify-content: center;
+      }
+      @media (max-width: 960px) {
+        .stage-slot {
+          aspect-ratio: 16 / 9;
+          min-height: 280px;
+        }
       }
       .stage-placeholder {
         max-width: 480px;
@@ -707,12 +726,143 @@
         box-shadow: 0 0 6px rgba(248, 211, 84, 0.35);
         background: #060b0f;
       }
+      .console-drawer {
+        padding: 0;
+        margin-bottom: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .drawer-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 44px;
+        padding: 6px 12px;
+        background: linear-gradient(180deg, #1b3d4e 0%, #112632 100%);
+        box-shadow: inset 0 1px 0 rgba(190, 232, 248, 0.18);
+      }
+      .drawer-toggle-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--border-bright);
+        background: linear-gradient(180deg, #1c3d4d 0%, #132a36 100%);
+        color: #e6f2f8;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.25px;
+        cursor: pointer;
+        flex: 0 0 auto;
+        transition: border-color 0.15s, color 0.15s, background 0.15s;
+      }
+      .drawer-toggle-btn:hover {
+        border-color: var(--gold-light);
+        color: #ffe89a;
+        background: linear-gradient(180deg, #244d61 0%, #183544 100%);
+      }
+      .drawer-toggle-chevron {
+        display: inline-block;
+        font-size: 11px;
+        line-height: 1;
+        color: var(--gold-light);
+        transition: transform 0.15s ease;
+      }
+      .console-drawer.expanded .drawer-toggle-chevron {
+        transform: rotate(180deg);
+      }
+      .drawer-preview {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        color: var(--muted);
+        cursor: pointer;
+      }
+      .drawer-preview.has-log {
+        color: #d6e7f0;
+      }
+      .drawer-preview.preview-warn {
+        color: #f8d354;
+      }
+      .drawer-preview.preview-err {
+        color: #f87171;
+      }
+      .drawer-error-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        border: 1px solid var(--border-bright);
+        background: rgba(8, 19, 26, 0.72);
+        color: var(--muted);
+        flex: 0 0 auto;
+        white-space: nowrap;
+      }
+      .drawer-error-badge.has-errors {
+        border-color: rgba(248, 113, 113, 0.75);
+        background: rgba(153, 27, 27, 0.45);
+        color: #fecaca;
+        box-shadow: 0 0 10px rgba(248, 113, 113, 0.25);
+      }
+      .drawer-body {
+        border-top: 1px solid var(--border);
+        padding: 10px 12px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        height: clamp(180px, 24vh, 260px);
+        background: linear-gradient(180deg, #102530 0%, #0b1b24 100%);
+      }
+      .drawer-tabs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 0 0 auto;
+      }
+      .drawer-tab {
+        padding: 5px 12px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: rgba(10, 23, 31, 0.75);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+        cursor: pointer;
+        transition: border-color 0.15s, color 0.15s, background 0.15s;
+      }
+      .drawer-tab:hover {
+        border-color: var(--border-bright);
+        color: var(--text);
+      }
+      .drawer-tab.active {
+        border-color: var(--gold-light);
+        background: linear-gradient(180deg, rgba(248, 211, 84, 0.2) 0%, rgba(217, 138, 28, 0.12) 100%);
+        color: #ffe89a;
+        box-shadow: inset 0 1px 0 rgba(255, 245, 200, 0.22);
+      }
+      .drawer-panel {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
       .logs {
         background: #071219;
         border: 1px solid var(--border);
         border-radius: 8px;
-        padding: 12px;
-        height: 290px;
+        padding: 10px 12px;
+        flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         font-size: 12px;
@@ -727,7 +877,8 @@
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
         gap: 10px;
-        max-height: 260px;
+        flex: 1 1 auto;
+        min-height: 0;
         overflow-y: auto;
       }
       .diag-item {
@@ -1237,17 +1388,89 @@
           </div>
         </div>
 
-        <div class="card">
-          <h2>Console ao Vivo</h2>
-          <div id="logsBox" class="logs"></div>
-        </div>
-
-        <div id="diagnosticsCard" class="card" data-dev-only="true" hidden>
-          <h2>Diagnósticos & Evidências de Falha (artifacts/)</h2>
-          <div id="diagList" class="diag-list">
-            <div class="muted">Carregando artefatos...</div>
+        <section
+          id="consoleDrawer"
+          class="card console-drawer collapsed"
+          aria-label="Console ao Vivo e Diagnósticos"
+        >
+          <div id="consoleDrawerBar" class="drawer-bar">
+            <button
+              id="consoleDrawerToggleBtn"
+              type="button"
+              class="drawer-toggle-btn"
+              aria-expanded="false"
+              aria-controls="consoleDrawerBody"
+            >
+              <span class="drawer-toggle-chevron" aria-hidden="true">▴</span>
+              <span id="consoleDrawerToggleLabel">Console</span>
+            </button>
+            <div
+              id="consoleLastLinePreview"
+              class="drawer-preview"
+              title="Aguardando eventos do console..."
+            >
+              Aguardando eventos do console...
+            </div>
+            <span
+              id="consoleErrorBadge"
+              class="drawer-error-badge"
+              data-count="0"
+              aria-label="0 erros ou falhas"
+            >
+              0 erros
+            </span>
           </div>
-        </div>
+
+          <div id="consoleDrawerBody" class="drawer-body" hidden>
+            <div class="drawer-tabs" role="tablist" aria-label="Abas do console">
+              <button
+                id="consoleTabBtn"
+                type="button"
+                class="drawer-tab active"
+                role="tab"
+                aria-selected="true"
+                aria-controls="consoleTabPanel"
+                data-drawer-tab="console"
+              >
+                Console ao Vivo
+              </button>
+              <button
+                id="diagnosticsTabBtn"
+                type="button"
+                class="drawer-tab"
+                role="tab"
+                aria-selected="false"
+                aria-controls="diagnosticsCard"
+                data-drawer-tab="diagnostics"
+                data-dev-only="true"
+                hidden
+              >
+                Diagnósticos (artifacts/)
+              </button>
+            </div>
+
+            <div
+              id="consoleTabPanel"
+              class="drawer-panel"
+              role="tabpanel"
+              aria-labelledby="consoleTabBtn"
+            >
+              <div id="logsBox" class="logs"></div>
+            </div>
+
+            <div
+              id="diagnosticsCard"
+              class="drawer-panel"
+              role="tabpanel"
+              aria-labelledby="diagnosticsTabBtn"
+              hidden
+            >
+              <div id="diagList" class="diag-list">
+                <div class="muted">Carregando artefatos...</div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </div>
 
@@ -1315,6 +1538,10 @@
       let tutorialSeen = true;
       let tutorialStepIndex = 0;
       let isDevMode = false;
+      let isDrawerExpanded = false;
+      let activeDrawerTab = "console";
+      let consoleErrorCount = 0;
+      let progressFailureCount = 0;
       let currentMode = "idle";
       let appliedConfigJson = null;
       let pendingServerApply = false;
@@ -1360,6 +1587,15 @@
       const recordBtn = document.getElementById("recordBtn");
       const statusDot = document.getElementById("statusDot");
       const statusText = document.getElementById("statusText");
+      const consoleDrawer = document.getElementById("consoleDrawer");
+      const consoleDrawerToggleBtn = document.getElementById("consoleDrawerToggleBtn");
+      const consoleLastLinePreview = document.getElementById("consoleLastLinePreview");
+      const consoleErrorBadge = document.getElementById("consoleErrorBadge");
+      const consoleDrawerBody = document.getElementById("consoleDrawerBody");
+      const consoleTabBtn = document.getElementById("consoleTabBtn");
+      const diagnosticsTabBtn = document.getElementById("diagnosticsTabBtn");
+      const consoleTabPanel = document.getElementById("consoleTabPanel");
+      const diagnosticsCard = document.getElementById("diagnosticsCard");
       const logsBox = document.getElementById("logsBox");
       const diagList = document.getElementById("diagList");
       const statCurrent = document.getElementById("statCurrent");
@@ -1689,15 +1925,111 @@
         }
       }
 
+      function renderConsoleErrorBadge() {
+        if (!consoleErrorBadge) {
+          return;
+        }
+        const total = consoleErrorCount + progressFailureCount;
+        consoleErrorBadge.dataset.count = String(total);
+        consoleErrorBadge.textContent =
+          total === 1 ? "1 erro" : `${total} erros`;
+        consoleErrorBadge.setAttribute(
+          "aria-label",
+          total === 1 ? "1 erro ou falha" : `${total} erros ou falhas`,
+        );
+        consoleErrorBadge.classList.toggle("has-errors", total > 0);
+      }
+
+      function updateConsoleLastLinePreview(level, formattedLine) {
+        if (!consoleLastLinePreview) {
+          return;
+        }
+        consoleLastLinePreview.textContent = formattedLine;
+        consoleLastLinePreview.title = formattedLine;
+        consoleLastLinePreview.classList.add("has-log");
+        consoleLastLinePreview.classList.toggle("preview-warn", level === "warn");
+        consoleLastLinePreview.classList.toggle("preview-err", level === "error");
+      }
+
+      function renderDrawerTabs() {
+        if (!isDevMode && activeDrawerTab === "diagnostics") {
+          activeDrawerTab = "console";
+        }
+        const isConsole = activeDrawerTab === "console";
+        const isDiagnostics = isDevMode && activeDrawerTab === "diagnostics";
+        if (consoleTabBtn) {
+          consoleTabBtn.classList.toggle("active", isConsole);
+          consoleTabBtn.setAttribute("aria-selected", String(isConsole));
+        }
+        if (diagnosticsTabBtn) {
+          diagnosticsTabBtn.hidden = !isDevMode;
+          diagnosticsTabBtn.classList.toggle("active", isDiagnostics);
+          diagnosticsTabBtn.setAttribute("aria-selected", String(isDiagnostics));
+        }
+        if (consoleTabPanel) {
+          consoleTabPanel.hidden = !isConsole;
+        }
+        if (diagnosticsCard) {
+          diagnosticsCard.hidden = !isDiagnostics;
+        }
+      }
+
+      function setActiveDrawerTab(tab) {
+        if (tab === "diagnostics" && !isDevMode) {
+          return;
+        }
+        activeDrawerTab = tab === "diagnostics" ? "diagnostics" : "console";
+        renderDrawerTabs();
+        if (isDrawerExpanded) {
+          if (activeDrawerTab === "console" && logsBox) {
+            logsBox.scrollTop = logsBox.scrollHeight;
+          } else if (activeDrawerTab === "diagnostics" && isDevMode) {
+            void loadDiagnostics();
+          }
+        }
+      }
+
+      function setDrawerExpanded(expanded) {
+        isDrawerExpanded = Boolean(expanded);
+        if (consoleDrawer) {
+          consoleDrawer.classList.toggle("expanded", isDrawerExpanded);
+          consoleDrawer.classList.toggle("collapsed", !isDrawerExpanded);
+        }
+        if (consoleDrawerBody) {
+          consoleDrawerBody.hidden = !isDrawerExpanded;
+        }
+        if (consoleDrawerToggleBtn) {
+          consoleDrawerToggleBtn.setAttribute(
+            "aria-expanded",
+            String(isDrawerExpanded),
+          );
+        }
+        if (isDrawerExpanded) {
+          if (activeDrawerTab === "console" && logsBox) {
+            logsBox.scrollTop = logsBox.scrollHeight;
+          } else if (activeDrawerTab === "diagnostics" && isDevMode) {
+            void loadDiagnostics();
+          }
+        }
+        syncStageBoundsNow();
+        scheduleStageBoundsSync();
+      }
+
       function appendLog(level, message) {
         const line = document.createElement("div");
         line.className =
           "log-line" +
           (level === "warn" ? " log-warn" : level === "error" ? " log-err" : "");
         const ts = new Date().toLocaleTimeString("pt-BR");
-        line.textContent = `[${ts}] ${message}`;
+        const formatted = `[${ts}] ${message}`;
+        line.textContent = formatted;
         logsBox.appendChild(line);
         logsBox.scrollTop = logsBox.scrollHeight;
+        updateConsoleLastLinePreview(level, formatted);
+        if (level === "error") {
+          consoleErrorCount += 1;
+          renderConsoleErrorBadge();
+        }
       }
 
       function setModeUi(mode) {
@@ -1818,6 +2150,7 @@
         for (const el of document.querySelectorAll('[data-dev-only="true"]')) {
           el.hidden = !isDevMode;
         }
+        renderDrawerTabs();
         const titleText = isDevMode
           ? "GCW Automation · Painel de Controle & Diagnóstico"
           : "GCW Automation";
@@ -2031,6 +2364,30 @@
         openTutorial(0);
       };
 
+      if (consoleDrawerToggleBtn) {
+        consoleDrawerToggleBtn.onclick = () => {
+          setDrawerExpanded(!isDrawerExpanded);
+        };
+      }
+
+      if (consoleLastLinePreview) {
+        consoleLastLinePreview.onclick = () => {
+          setDrawerExpanded(!isDrawerExpanded);
+        };
+      }
+
+      if (consoleTabBtn) {
+        consoleTabBtn.onclick = () => {
+          setActiveDrawerTab("console");
+        };
+      }
+
+      if (diagnosticsTabBtn) {
+        diagnosticsTabBtn.onclick = () => {
+          setActiveDrawerTab("diagnostics");
+        };
+      }
+
       tutorialCloseBtn.onclick = () => {
         closeTutorial();
       };
@@ -2224,6 +2581,8 @@
           statVictories.textContent = String(msg.victories);
           statDefeats.textContent = String(msg.defeats);
           statFailures.textContent = String(msg.failures);
+          progressFailureCount = Math.max(0, Number(msg.failures) || 0);
+          renderConsoleErrorBadge();
           if (msg.type === "run-failure") {
             loadDiagnostics();
           }
