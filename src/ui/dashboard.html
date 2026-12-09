@@ -302,6 +302,14 @@
         justify-content: space-between;
         gap: 8px;
       }
+      .apply-hint {
+        margin-top: 8px;
+        font-size: 12px;
+        color: var(--info);
+      }
+      .apply-hint.dirty {
+        color: var(--accent);
+      }
       [hidden] {
         display: none !important;
       }
@@ -418,6 +426,12 @@
             <button id="pauseBtn" class="btn secondary" disabled>Pausar</button>
             <button id="stopBtn" class="btn danger" disabled>Parar</button>
           </div>
+          <div id="applyConfigRow" class="actions" hidden>
+            <button id="applyConfigBtn" type="button" class="btn primary" disabled>
+              Aplicar alterações
+            </button>
+          </div>
+          <div id="applyConfigHint" class="apply-hint" hidden></div>
           <div id="recordActionsRow" class="actions" data-dev-only="true" hidden>
             <button id="recordBtn" class="btn secondary">Gravar RunRecording (Mapa Atual)</button>
           </div>
@@ -486,6 +500,8 @@
       let settingsLoaded = false;
       let isDevMode = false;
       let currentMode = "idle";
+      let appliedConfigJson = null;
+      let pendingServerApply = false;
 
       const workflowSelect = document.getElementById("workflowSelect");
       const difficultySelect = document.getElementById("difficultySelect");
@@ -502,6 +518,9 @@
       const startBtn = document.getElementById("startBtn");
       const pauseBtn = document.getElementById("pauseBtn");
       const stopBtn = document.getElementById("stopBtn");
+      const applyConfigRow = document.getElementById("applyConfigRow");
+      const applyConfigBtn = document.getElementById("applyConfigBtn");
+      const applyConfigHint = document.getElementById("applyConfigHint");
       const recordBtn = document.getElementById("recordBtn");
       const statusDot = document.getElementById("statusDot");
       const statusText = document.getElementById("statusText");
@@ -529,7 +548,7 @@
             }
             selectedChar = id;
             renderChips();
-            void saveSettings();
+            handleConfigChanged();
           };
           charChipsEl.appendChild(el);
         }
@@ -581,6 +600,76 @@
           recording: "Gravando RunRecording",
         };
         statusText.textContent = statusLabels[mode] || "Ocioso";
+
+        if (mode === "idle") {
+          appliedConfigJson = null;
+          pendingServerApply = false;
+        } else if (isActiveHotSwapMode(mode) && appliedConfigJson === null) {
+          appliedConfigJson = JSON.stringify(getCurrentFormConfig());
+        }
+        updateApplyConfigUi();
+      }
+
+      function isActiveHotSwapMode(mode) {
+        return mode === "running" || mode === "pausing" || mode === "paused";
+      }
+
+      function getCurrentFormConfig() {
+        return {
+          workflow: workflowSelect.value,
+          characterId: selectedChar,
+          difficulty: difficultySelect.value,
+          maxRuns: Math.max(1, Number.parseInt(maxRunsInput.value, 10) || 1),
+          retries: Math.max(0, Number.parseInt(retriesInput.value, 10) || 0),
+          infinite: infiniteCheckbox.checked,
+          stopOnFailure: stopOnFailureCheckbox.checked,
+          keybindings: { ...currentKeybindings },
+        };
+      }
+
+      function updateApplyConfigUi() {
+        const active = isActiveHotSwapMode(currentMode);
+        applyConfigRow.hidden = !active;
+        if (!active) {
+          applyConfigBtn.disabled = true;
+          applyConfigHint.hidden = true;
+          applyConfigHint.textContent = "";
+          applyConfigHint.classList.remove("dirty");
+          return;
+        }
+
+        const hasChanges =
+          appliedConfigJson !== null &&
+          JSON.stringify(getCurrentFormConfig()) !== appliedConfigJson;
+        applyConfigBtn.disabled = !hasChanges;
+
+        if (hasChanges) {
+          applyConfigHint.hidden = false;
+          applyConfigHint.classList.add("dirty");
+          applyConfigHint.textContent =
+            "Há alterações pendentes — clique em Aplicar alterações.";
+        } else if (pendingServerApply && currentMode === "paused") {
+          applyConfigHint.hidden = false;
+          applyConfigHint.classList.remove("dirty");
+          applyConfigHint.textContent = "Alterações salvas — clique em Retomar.";
+        } else if (pendingServerApply) {
+          applyConfigHint.hidden = false;
+          applyConfigHint.classList.remove("dirty");
+          applyConfigHint.textContent =
+            "Alterações agendadas para a próxima run.";
+        } else {
+          applyConfigHint.hidden = true;
+          applyConfigHint.classList.remove("dirty");
+          applyConfigHint.textContent = "";
+        }
+      }
+
+      function handleConfigChanged() {
+        if (isActiveHotSwapMode(currentMode)) {
+          updateApplyConfigUi();
+          return;
+        }
+        void saveSettings();
       }
 
       function applyDevMode(devMode) {
@@ -791,7 +880,7 @@
             currentKeybindings[capturingField] = event.code;
             capturingField = null;
             renderKeybindings();
-            void saveSettings();
+            handleConfigChanged();
           }
         },
         true,
@@ -807,55 +896,61 @@
       hpEnabledCheckbox.onchange = () => {
         currentKeybindings.hpEnabled = hpEnabledCheckbox.checked;
         renderKeybindings();
-        void saveSettings();
+        handleConfigChanged();
       };
 
       mpEnabledCheckbox.onchange = () => {
         currentKeybindings.mpEnabled = mpEnabledCheckbox.checked;
         renderKeybindings();
-        void saveSettings();
+        handleConfigChanged();
       };
 
       resetKeybindingsBtn.onclick = () => {
         capturingField = null;
         currentKeybindings = { ...defaultKeybindings };
         renderKeybindings();
-        void saveSettings();
+        handleConfigChanged();
       };
 
       infiniteCheckbox.onchange = () => {
         maxRunsInput.disabled = infiniteCheckbox.checked;
-        void saveSettings();
+        handleConfigChanged();
       };
 
       stopOnFailureCheckbox.onchange = () => {
         retriesInput.disabled = stopOnFailureCheckbox.checked;
-        void saveSettings();
+        handleConfigChanged();
       };
 
       maxRunsInput.onchange = () => {
-        void saveSettings();
+        handleConfigChanged();
+      };
+
+      maxRunsInput.oninput = () => {
+        if (isActiveHotSwapMode(currentMode)) {
+          updateApplyConfigUi();
+        }
       };
 
       retriesInput.onchange = () => {
-        void saveSettings();
+        handleConfigChanged();
+      };
+
+      retriesInput.oninput = () => {
+        if (isActiveHotSwapMode(currentMode)) {
+          updateApplyConfigUi();
+        }
       };
 
       difficultySelect.onchange = () => {
-        void saveSettings();
+        handleConfigChanged();
       };
 
       startBtn.onclick = async () => {
+        const currentConfig = getCurrentFormConfig();
         const payload = {
-          workflow: document.getElementById("workflowSelect").value,
-          characterId: selectedChar,
-          maxRuns: Number(maxRunsInput.value) || 1,
-          infinite: infiniteCheckbox.checked,
-          retries: Number(retriesInput.value) || 2,
-          stopOnFailure: stopOnFailureCheckbox.checked,
+          ...currentConfig,
           recordTelemetry: isDevMode && recordTelemetryCheckbox.checked,
-          difficulty: document.getElementById("difficultySelect").value,
-          keybindings: { ...currentKeybindings },
         };
         const res = await fetch("/api/start", {
           method: "POST",
@@ -865,7 +960,30 @@
         if (!res.ok) {
           const err = await res.json().catch(() => ({ error: "Falha ao iniciar" }));
           appendLog("error", err.error || "Falha ao iniciar");
+          return;
         }
+        appliedConfigJson = JSON.stringify(currentConfig);
+        pendingServerApply = false;
+        updateApplyConfigUi();
+      };
+
+      applyConfigBtn.onclick = async () => {
+        const nextConfig = getCurrentFormConfig();
+        const res = await fetch("/api/apply-config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(nextConfig),
+        });
+        if (!res.ok) {
+          const err = await res
+            .json()
+            .catch(() => ({ error: "Falha ao aplicar alterações" }));
+          appendLog("error", err.error || "Falha ao aplicar alterações");
+          return;
+        }
+        appliedConfigJson = JSON.stringify(nextConfig);
+        pendingServerApply = true;
+        updateApplyConfigUi();
       };
 
       recordBtn.onclick = async () => {
@@ -907,6 +1025,10 @@
             loadDiagnostics();
           }
         }
+        if (msg.kind === "config") {
+          pendingServerApply = Boolean(msg.pending);
+          updateApplyConfigUi();
+        }
         if (msg.kind === "log") {
           appendLog(msg.level, msg.message);
         }
@@ -945,7 +1067,7 @@
 
       workflowSelect.onchange = () => {
         syncDifficultyOptions();
-        void saveSettings();
+        handleConfigChanged();
       };
 
       renderChips();

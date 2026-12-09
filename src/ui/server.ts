@@ -59,6 +59,7 @@ export interface AutomationBrowserSession {
   readonly sensor: StateSensor;
   readonly close: () => Promise<void>;
   readonly workflowOverride?: Workflow;
+  readonly resolveWorkflowOverride?: (workflow: WorkflowName) => Workflow;
 }
 
 export interface UiAutomationRequest {
@@ -105,6 +106,19 @@ interface StartRequestBody {
   readonly difficulty: DifficultyPreset;
   readonly keymap?: KeymapPreset;
   readonly keybindings?: Keybindings;
+}
+
+function keybindingsEqual(a: Keybindings, b: Keybindings): boolean {
+  return (
+    a.left === b.left &&
+    a.right === b.right &&
+    a.up === b.up &&
+    a.down === b.down &&
+    a.hpKey === b.hpKey &&
+    a.hpEnabled === b.hpEnabled &&
+    a.mpKey === b.mpKey &&
+    a.mpEnabled === b.mpEnabled
+  );
 }
 
 function resolveSelectedCharacterId(body: StartRequestBody): string | null {
@@ -237,6 +251,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   let stopAfterRunRequested = false;
   let pauseRequested = false;
   let pauseWaiter: ((action: RunBoundaryAction) => void) | null = null;
+  let activeConfig: UiAutomationRequest | null = null;
+  let pendingConfig: UiAutomationRequest | null = null;
   const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
 
@@ -272,15 +288,17 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     if (aborted || stopAfterRunRequested) {
       return "stop";
     }
-    if (!pauseRequested) {
-      return "continue";
+    if (pauseRequested) {
+      setMode("paused");
+      console.log("Sessao pausada no lobby. Aguardando Retomar ou Parar...");
+      return new Promise<RunBoundaryAction>((resolve) => {
+        pauseWaiter = resolve;
+      });
     }
-
-    setMode("paused");
-    console.log("Sessao pausada no lobby. Aguardando Retomar ou Parar...");
-    return new Promise<RunBoundaryAction>((resolve) => {
-      pauseWaiter = resolve;
-    });
+    if (pendingConfig !== null) {
+      return "reconfigure";
+    }
+    return "continue";
   };
 
   const control: SessionControlContext = {
@@ -332,38 +350,119 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     }
 
     try {
-      if (!aborted) {
+      let currentRequest = request;
+      let completedRunsForTarget = 0;
+      let skipInitialPrepareRoom = false;
+
+      while (!aborted && !stopAfterRunRequested) {
+        activeConfig = currentRequest;
         const item: ExecutionPlanItem = {
-          characterId: request.characterId,
-          workflow: request.workflow,
-          stopCondition: request.infinite
+          characterId: currentRequest.characterId,
+          workflow: currentRequest.workflow,
+          stopCondition: currentRequest.infinite
             ? { kind: StopConditionKind.UntilDepleted }
             : {
                 kind: StopConditionKind.MaxRuns,
-                maxRuns: Math.max(1, request.maxRuns),
+                maxRuns: Math.max(1, currentRequest.maxRuns),
               },
-          maxRetries: request.stopOnFailure ? 0 : Math.max(0, request.retries),
-          stopOnFailure: request.stopOnFailure,
-          difficulty: request.difficulty,
+          maxRetries: currentRequest.stopOnFailure
+            ? 0
+            : Math.max(0, currentRequest.retries),
+          stopOnFailure: currentRequest.stopOnFailure,
+          difficulty: currentRequest.difficulty,
         };
-        await runExecutionPlanItem(
+        const workflowOverride =
+          session.resolveWorkflowOverride?.(currentRequest.workflow) ??
+          session.workflowOverride;
+
+        const summary = await runExecutionPlanItem(
           session.context,
           session.page,
           session.sensor,
           item,
-          request.keybindings,
+          currentRequest.keybindings,
           control.isAborted,
           {
             disablePerRunTracing: !isDevMode || Boolean(autoRecorder),
             disableFailureArtifacts: !isDevMode,
-            ...(session.workflowOverride !== undefined
-              ? { workflowOverride: session.workflowOverride }
-              : {}),
+            ...(workflowOverride !== undefined ? { workflowOverride } : {}),
+            initialCompletedRuns: completedRunsForTarget,
+            skipInitialPrepareRoom,
             shouldStopAfterRun: control.shouldStopAfterRun,
             onRunBoundary: control.onRunBoundary,
             onEvent: control.emitProgress,
           },
         );
+
+        completedRunsForTarget = summary.completedRuns;
+
+        if (aborted || stopAfterRunRequested) {
+          break;
+        }
+
+        if (pendingConfig === null) {
+          break;
+        }
+
+        if (pauseRequested) {
+          const action = await handleRunBoundary();
+          if (action === "stop" || aborted || stopAfterRunRequested) {
+            break;
+          }
+        }
+
+        const nextRequest = pendingConfig;
+        pendingConfig = null;
+        if (!nextRequest) {
+          break;
+        }
+
+        const targetChanged =
+          nextRequest.workflow !== currentRequest.workflow ||
+          nextRequest.characterId !== currentRequest.characterId;
+        const roomConfigChanged =
+          targetChanged ||
+          nextRequest.difficulty !== currentRequest.difficulty ||
+          !keybindingsEqual(nextRequest.keybindings, currentRequest.keybindings);
+
+        if (targetChanged) {
+          completedRunsForTarget = 0;
+        }
+
+        broadcast({
+          kind: "config",
+          pending: false,
+          applied: true,
+          mode,
+          config: nextRequest,
+        });
+
+        if (
+          !nextRequest.infinite &&
+          completedRunsForTarget >= Math.max(1, nextRequest.maxRuns)
+        ) {
+          console.log(
+            `Meta de ${nextRequest.maxRuns} runs ja atingida para o alvo atual. Encerrando sessao.`,
+          );
+          break;
+        }
+
+        if (roomConfigChanged) {
+          console.log(
+            `Aplicando nova configuracao (${nextRequest.workflow} · ${nextRequest.characterId} · ${nextRequest.difficulty}): retornando ao lobby...`,
+          );
+          await session.page.goto(GAME_LOBBY_URL, {
+            waitUntil: "domcontentloaded",
+          });
+          skipInitialPrepareRoom = false;
+        } else {
+          console.log(
+            `Aplicando ajustes de execucao (${nextRequest.workflow} · ${nextRequest.characterId}) sem retornar ao lobby...`,
+          );
+          skipInitialPrepareRoom = true;
+        }
+
+        currentRequest = nextRequest;
       }
     } finally {
       if (autoRecorder) {
@@ -387,6 +486,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     stopAfterRunRequested = false;
     pauseRequested = false;
     pauseWaiter = null;
+    activeConfig = request;
+    pendingConfig = null;
     setMode("running");
 
     try {
@@ -398,6 +499,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       aborted = false;
       stopAfterRunRequested = false;
       pauseRequested = false;
+      activeConfig = null;
+      pendingConfig = null;
       resolvePauseWaiter("stop");
       setMode("idle");
     }
@@ -598,7 +701,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         pauseRequested = false;
         setMode("running");
         console.log("Retomando automacao a partir do lobby...");
-        resolvePauseWaiter("continue");
+        resolvePauseWaiter(pendingConfig !== null ? "reconfigure" : "continue");
         sendJson(res, 200, { ok: true, mode });
         return;
       }
@@ -610,6 +713,137 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         return;
       }
       sendJson(res, 409, { error: "Sessao nao esta pausada." });
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/apply-config") {
+      if (mode !== "running" && mode !== "pausing" && mode !== "paused") {
+        sendJson(res, 409, {
+          error: "Nenhuma sessao ativa para aplicar alteracoes.",
+        });
+        return;
+      }
+
+      let rawBody: unknown;
+      try {
+        rawBody = await readJsonBody<unknown>(req);
+      } catch {
+        sendJson(res, 400, { error: "JSON invalido no corpo da requisicao." });
+        return;
+      }
+
+      if (
+        typeof rawBody !== "object" ||
+        rawBody === null ||
+        Array.isArray(rawBody)
+      ) {
+        sendJson(res, 400, {
+          error: "Payload de configuracao deve ser um objeto JSON.",
+        });
+        return;
+      }
+
+      const bodyObj = rawBody as Record<string, unknown>;
+      const settingsPatch: Record<string, unknown> = {};
+      for (const field of [
+        "workflow",
+        "difficulty",
+        "maxRuns",
+        "retries",
+        "infinite",
+        "stopOnFailure",
+        "keybindings",
+      ] as const) {
+        if (field in bodyObj && bodyObj[field] !== undefined) {
+          settingsPatch[field] = bodyObj[field];
+        }
+      }
+      if ("characterId" in bodyObj && bodyObj.characterId !== undefined) {
+        settingsPatch.characterId = bodyObj.characterId;
+      } else if (
+        Array.isArray(bodyObj.characters) &&
+        bodyObj.characters.length > 0
+      ) {
+        settingsPatch.characterId = bodyObj.characters[0];
+      }
+
+      let persistedSettings;
+      try {
+        persistedSettings = await updateUserSettings(
+          settingsPatch,
+          options.dataDir,
+        );
+      } catch (error: unknown) {
+        if (error instanceof UserSettingsValidationError) {
+          sendJson(res, 400, { error: error.message });
+          return;
+        }
+        throw error;
+      }
+
+      const base = pendingConfig ?? activeConfig;
+      pendingConfig = {
+        workflow:
+          "workflow" in settingsPatch
+            ? persistedSettings.workflow
+            : (base?.workflow ?? persistedSettings.workflow),
+        characterId:
+          "characterId" in settingsPatch
+            ? persistedSettings.characterId
+            : (base?.characterId ?? persistedSettings.characterId),
+        difficulty:
+          "difficulty" in settingsPatch
+            ? persistedSettings.difficulty
+            : (base?.difficulty ?? persistedSettings.difficulty),
+        maxRuns:
+          "maxRuns" in settingsPatch
+            ? persistedSettings.maxRuns
+            : (base?.maxRuns ?? persistedSettings.maxRuns),
+        retries:
+          "retries" in settingsPatch
+            ? persistedSettings.retries
+            : (base?.retries ?? persistedSettings.retries),
+        infinite:
+          "infinite" in settingsPatch
+            ? persistedSettings.infinite
+            : (base?.infinite ?? persistedSettings.infinite),
+        stopOnFailure:
+          "stopOnFailure" in settingsPatch
+            ? persistedSettings.stopOnFailure
+            : (base?.stopOnFailure ?? persistedSettings.stopOnFailure),
+        keybindings:
+          "keybindings" in settingsPatch
+            ? persistedSettings.keybindings
+            : (base?.keybindings ?? persistedSettings.keybindings),
+        ...(base?.recordTelemetry !== undefined
+          ? { recordTelemetry: base.recordTelemetry }
+          : {}),
+      };
+
+      broadcast({
+        kind: "config",
+        pending: true,
+        applied: false,
+        mode,
+        config: pendingConfig,
+      });
+
+      if (mode === "paused") {
+        console.log(
+          "Alteracoes de configuracao salvas. Clique em Retomar para aplicar.",
+        );
+      } else {
+        console.log(
+          "Alteracoes de configuracao agendadas para a proxima run...",
+        );
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        mode,
+        pending: true,
+        settings: persistedSettings,
+      });
       return;
     }
 

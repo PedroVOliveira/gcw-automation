@@ -40,13 +40,15 @@ async function dumpFailureArtifacts(
   return dir;
 }
 
-export type RunBoundaryAction = "continue" | "stop";
+export type RunBoundaryAction = "continue" | "stop" | "reconfigure";
 
 export interface RunnerCallbacks {
   readonly onEvent?: (event: RunnerProgressEvent) => void;
   readonly disablePerRunTracing?: boolean;
   readonly disableFailureArtifacts?: boolean;
   readonly workflowOverride?: Workflow;
+  readonly initialCompletedRuns?: number;
+  readonly skipInitialPrepareRoom?: boolean;
   readonly shouldStopAfterRun?: () => boolean;
   readonly onRunBoundary?: () => Promise<RunBoundaryAction>;
 }
@@ -97,9 +99,11 @@ export async function runExecutionPlanItem(
   console.log(
     `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapLabel}) ===`,
   );
-  await workflow.prepareRoom(ctx);
+  if (!callbacks?.skipInitialPrepareRoom) {
+    await workflow.prepareRoom(ctx);
+  }
 
-  let completedRuns = 0;
+  let completedRuns = Math.max(0, callbacks?.initialCompletedRuns ?? 0);
   let victories = 0;
   let defeats = 0;
   let failures = 0;
@@ -200,7 +204,11 @@ export async function runExecutionPlanItem(
       }
       if (callbacks?.onRunBoundary) {
         const boundaryAction = await callbacks.onRunBoundary();
-        if (boundaryAction === "stop" || isAborted()) {
+        if (
+          boundaryAction === "stop" ||
+          boundaryAction === "reconfigure" ||
+          isAborted()
+        ) {
           break;
         }
       }
