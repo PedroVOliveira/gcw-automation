@@ -117,6 +117,16 @@ interface StartRequestBody {
   readonly keybindings?: Keybindings;
 }
 
+const GAME_ORIGIN = new URL(GAME_LOBBY_URL).origin;
+
+function isOnGameOrigin(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).origin === GAME_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
 function keybindingsEqual(a: Keybindings, b: Keybindings): boolean {
   return (
     a.left === b.left &&
@@ -359,6 +369,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         workflow: `${request.workflow}-auto`,
         character: request.characterId,
         startUrl: GAME_LOBBY_URL,
+        ...(options.dataDir !== undefined
+          ? { recordingsDir: path.join(options.dataDir, "recordings") }
+          : {}),
       });
       await autoRecorder.start();
       console.log(
@@ -529,32 +542,71 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     aborted = false;
     setMode("recording");
 
-    const session = options.openBrowserSession
-      ? await options.openBrowserSession()
-      : await openGameBrowserSession();
-    const recorder = new SessionRecorder(session.context, session.page, {
-      workflow: body.workflow,
-      character: body.character,
-      startUrl: GAME_LOBBY_URL,
-    });
+    let session: PersistentGameSession | null = null;
+    let recorder: SessionRecorder | null = null;
 
-    await recorder.start();
-    console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
+    try {
+      session = options.openBrowserSession
+        ? await options.openBrowserSession()
+        : await openGameBrowserSession();
+      activeSessionIsEmbedded = Boolean(session.isEmbedded);
 
-    await session.page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
-    await recorder.captureDomSnapshot("initial");
-    await recorder.captureSnapshot("initial");
+      const currentUrl = session.page.url();
+      const alreadyOnGame =
+        Boolean(session.isEmbedded) && isOnGameOrigin(currentUrl);
 
+      recorder = new SessionRecorder(session.context, session.page, {
+        workflow: body.workflow,
+        character: body.character,
+        startUrl: alreadyOnGame ? currentUrl : GAME_LOBBY_URL,
+        ...(options.dataDir !== undefined
+          ? { recordingsDir: path.join(options.dataDir, "recordings") }
+          : {}),
+      });
+
+      await recorder.start();
+      console.log(`Gravando RunRecording em: ${recorder.getOutputDir()}`);
+
+      if (!alreadyOnGame) {
+        await session.page.goto(GAME_LOBBY_URL, {
+          waitUntil: "domcontentloaded",
+        });
+      }
+      await recorder.captureDomSnapshot("initial");
+      await recorder.captureSnapshot("initial");
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Erro ao iniciar RunRecording: ${message}`);
+      stopRecordingCallback = null;
+      if (recorder) {
+        await recorder.stop().catch(() => {});
+      }
+      activeSessionIsEmbedded = false;
+      if (session) {
+        await session.close().catch(() => {});
+      }
+      setMode("idle");
+      return;
+    }
+
+    const activeSession = session;
+    const activeRecorder = recorder;
     let finished = false;
+    const onPageClose = (): void => {
+      void finish();
+    };
     const finish = async (): Promise<void> => {
       if (finished) {
         return;
       }
       finished = true;
       stopRecordingCallback = null;
-      const metadata = await recorder.stop();
+      if (typeof activeSession.page.off === "function") {
+        activeSession.page.off("close", onPageClose);
+      }
+      const metadata = await activeRecorder.stop();
       activeSessionIsEmbedded = false;
-      await session.close().catch(() => {});
+      await activeSession.close().catch(() => {});
       console.log(
         `RunRecording salva (${metadata.eventCount} eventos, ${metadata.screenshotCount} screenshots).`,
       );
@@ -562,9 +614,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     };
 
     stopRecordingCallback = finish;
-    session.page.once("close", () => {
-      void finish();
-    });
+    activeSession.page.once("close", onPageClose);
+
+    if (aborted) {
+      await finish();
+    }
   }
 
   async function handleRequest(
