@@ -13,8 +13,13 @@ win:
     - portable
 mac:
   target:
-    - dmg
+    - target: dmg
+      arch:
+        - arm64
   category: public.app-category.utilities
+  identity: "-"
+  # Com assinatura ad-hoc, o hardened runtime rejeita os frameworks do Electron.
+  hardenedRuntime: false
 linux:
   target:
     - AppImage
