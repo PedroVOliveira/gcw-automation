@@ -406,6 +406,45 @@ describe("Ticket 04: Immediate Pause / Stop / Apply outside match (ADR 0005)", (
     assert.equal(pressedKeys.length, 0);
   });
 
+  for (const trigger of ["Start click", "F9 press"] as const) {
+    it(`does not report pre-match interruption when paused right after the ${trigger}`, async () => {
+      const { page, startButtonClicks, pressedKeys } = createFakePageRecorder();
+      const isCommandSent = (): boolean =>
+        trigger === "Start click"
+          ? startButtonClicks.length > 0
+          : pressedKeys.length > 0;
+      let sentAt: number | null = null;
+
+      const sensor = createFakeSensorFromSnapshot(() => {
+        if (sentAt === null && isCommandSent()) {
+          sentAt = Date.now();
+        }
+        const hasEntered = sentAt !== null && Date.now() - sentAt > 100;
+        return makeLobbySnapshot(
+          hasEntered
+            ? {
+                isInLobby: false,
+                isInMatch: true,
+                stage: 0,
+                player: {} as NonNullable<GameStateSnapshot["player"]>,
+              }
+            : {},
+        );
+      });
+
+      const ctx: WorkflowExecutionContext = {
+        page,
+        sensor,
+        character: resolveCharacter("lass", KeymapPreset.Arrows),
+        difficulty: DifficultyPreset.Heroic,
+        isAborted: () => false,
+        isPreMatchInterrupted: isCommandSent,
+      };
+
+      assert.equal(await startMatchFromRoom(ctx, "Berkas"), true);
+    });
+  }
+
   it("returns RunOutcome.PreMatchInterrupted across all 5 workflows without starting a match", async () => {
     const workflows: readonly Workflow[] = [
       new BerkasWorkflow(),

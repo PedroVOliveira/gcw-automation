@@ -22,6 +22,7 @@ const SLOT_CLOSE_MAX_PASSES = 3;
 const SLOT_CLOSE_CONFIRM_TIMEOUT_MS = 1_200;
 const SLOT_CLOSE_POLL_INTERVAL_MS = 80;
 const SLOT_CLOSE_RETRY_DELAY_MS = 150;
+const MATCH_ENTRY_CONFIRM_TIMEOUT_MS = 3_000;
 
 export function isPreMatchStopped(ctx: WorkflowExecutionContext): boolean {
   return ctx.isAborted() || Boolean(ctx.isPreMatchInterrupted?.());
@@ -776,17 +777,21 @@ export async function startMatchFromRoom(
   }
   await clickStartCoverButton(ctx);
 
-  const enteredViaClick = await sensor.waitFor(
-    (snap) => snap.isInMatch,
-    3_000,
-    shouldStop,
-  );
+  // Once a start command is sent the match may already be loading, so a pause
+  // is only honored if the game does not enter it within the confirm window.
+  const confirmMatchEntry = (): Promise<boolean> =>
+    sensor.waitFor(
+      (snap) => snap.isInMatch,
+      MATCH_ENTRY_CONFIRM_TIMEOUT_MS,
+      isAborted,
+    );
 
-  if (!enteredViaClick) {
+  if (!(await confirmMatchEntry())) {
     if (shouldStop()) {
       return false;
     }
     await page.keyboard.press(BERKAS_CONSTANTS.startMatchKey);
+    await confirmMatchEntry();
   }
 
   const loaded = await sensor.waitFor(
