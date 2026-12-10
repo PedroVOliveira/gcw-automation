@@ -1,5 +1,6 @@
 import { CombatEngine } from "../core/combat-engine.js";
 import {
+  ALTAR_BRANCH_ROUTES,
   ALTAR_CONSTANTS,
   BERKAS_CONSTANTS,
   DUNGEON_KEYS,
@@ -11,6 +12,7 @@ import type {
   Workflow,
   WorkflowExecutionContext,
 } from "../core/domain.js";
+import type { PlayerSnapshot } from "../core/state-sensor.js";
 import {
   collectChestAndReturnToRoom,
   prepareAndStartMatchIfNeeded,
@@ -23,6 +25,9 @@ const COMBAT_TICK_MS = 80;
 const DEFEAT_CONFIRM_MS = 4_000;
 const PORTAL_STALL_TICKS_BEFORE_HOP = 10;
 const PORTAL_STALL_MIN_DELTA_X = 0.04;
+const AIRBORNE_ANIM_PATTERN = /jump|fall/i;
+const JUMP_KEY_MS = 200;
+const JUMP_SETTLE_MS = 450;
 
 interface PortalClimbState {
   anchorX: number | null;
@@ -157,6 +162,16 @@ export class AltarWorkflow implements Workflow {
           await page.waitForTimeout(COMBAT_TICK_MS);
           continue;
         }
+        if (snap.stage === 2) {
+          await this.climbStageTwo(ctx, combat, snap.player);
+          await page.waitForTimeout(COMBAT_TICK_MS);
+          continue;
+        }
+        if (snap.stage === 3) {
+          await this.crossStageThree(ctx, combat, snap.player);
+          await page.waitForTimeout(COMBAT_TICK_MS);
+          continue;
+        }
         if (snap.stage !== null && snap.stage < ALTAR_CONSTANTS.bossStage) {
           const portal = sensor.getPortalForCurrentStage();
           const portalX = portal?.x ?? ALTAR_CONSTANTS.portalX;
@@ -180,6 +195,74 @@ export class AltarWorkflow implements Workflow {
     }
 
     return RunOutcome.Failed;
+  }
+
+  private async climbStageTwo(
+    ctx: WorkflowExecutionContext,
+    combat: CombatEngine,
+    player: PlayerSnapshot,
+  ): Promise<void> {
+    const { portalX, jumps } = ALTAR_BRANCH_ROUTES.stage2;
+    const jump = jumps.find(({ belowY }) => player.y < belowY);
+    // On the top floor, standing on the portal is enough to move on.
+    const isInPlace = await combat.moveTowardX(
+      player.x,
+      jump?.takeoffX ?? portalX,
+      ALTAR_BRANCH_ROUTES.takeoffToleranceX,
+      false,
+    );
+    if (isInPlace && jump) {
+      await this.jumpIfGrounded(ctx, combat, player);
+    }
+  }
+
+  private async crossStageThree(
+    ctx: WorkflowExecutionContext,
+    combat: CombatEngine,
+    player: PlayerSnapshot,
+  ): Promise<void> {
+    const route = ALTAR_BRANCH_ROUTES.stage3;
+    const isInPit =
+      player.y < route.topY &&
+      player.x >= route.pitMinX &&
+      player.x <= route.pitMaxX;
+    if (isInPit) {
+      const isUnderPlatforms = await combat.moveTowardX(
+        player.x,
+        route.pitTakeoffX,
+        ALTAR_BRANCH_ROUTES.takeoffToleranceX,
+        false,
+      );
+      if (isUnderPlatforms) {
+        await this.jumpIfGrounded(ctx, combat, player);
+      }
+      return;
+    }
+
+    await combat.moveTowardX(
+      player.x,
+      route.portalX,
+      ALTAR_BRANCH_ROUTES.takeoffToleranceX,
+      false,
+    );
+    const isAtGap = route.gapEdges.some(
+      ({ fromX, toX }) => player.x >= fromX && player.x <= toX,
+    );
+    if (isAtGap) {
+      await this.jumpIfGrounded(ctx, combat, player);
+    }
+  }
+
+  private async jumpIfGrounded(
+    ctx: WorkflowExecutionContext,
+    combat: CombatEngine,
+    player: PlayerSnapshot,
+  ): Promise<void> {
+    if (AIRBORNE_ANIM_PATTERN.test(player.anim)) {
+      return;
+    }
+    await combat.tapKey(ctx.character.combatProfile.movement.up, JUMP_KEY_MS);
+    await ctx.page.waitForTimeout(JUMP_SETTLE_MS);
   }
 
   private async climbToAltarPortal(

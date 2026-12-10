@@ -130,6 +130,32 @@ export const ALTAR_CONSTANTS = {
   bossMonsterId: 289,
 } as const;
 
+// Stage 0 randomly leads to stage 1, 2 or 3. Stages 2 and 3 have their own
+// portal and platforms (see /maps/ruinaltar_hero_0*/map.json in the game).
+export const ALTAR_BRANCH_ROUTES = {
+  stage2: {
+    portalX: 3.25,
+    // From each height, the spot that sits under the next platform up.
+    jumps: [
+      { belowY: 0.8, takeoffX: 2.875 },
+      { belowY: 1.15, takeoffX: 3.25 },
+    ],
+  },
+  stage3: {
+    portalX: 4.66,
+    topY: 1.2,
+    pitMinX: 1.9,
+    pitMaxX: 4.1,
+    pitTakeoffX: 3,
+    // Jump while walking right when about to cross a gap.
+    gapEdges: [
+      { fromX: 1.67, toX: 1.75 },
+      { fromX: 3.94, toX: 4.05 },
+    ],
+  },
+  takeoffToleranceX: 0.08,
+} as const;
+
 export const FURNACE_CONSTANTS = {
   semiBossMonsterId: 299,
   semiBossClimbX: 2.35,
