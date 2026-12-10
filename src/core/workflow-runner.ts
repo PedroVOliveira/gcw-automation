@@ -51,6 +51,15 @@ export interface RunnerCallbacks {
   readonly skipInitialPrepareRoom?: boolean;
   readonly shouldStopAfterRun?: () => boolean;
   readonly onRunBoundary?: () => Promise<RunBoundaryAction>;
+  readonly isPreMatchInterrupted?: () => boolean;
+  readonly onPhaseChange?: (phase: "preparing" | "in-run") => void;
+}
+
+function isSensorInMatch(sensor: StateSensor, fallback: boolean): boolean {
+  if (typeof sensor.getSnapshot === "function") {
+    return Boolean(sensor.getSnapshot().isInMatch);
+  }
+  return fallback;
 }
 
 async function shouldBreakAtRunBoundary(
@@ -103,12 +112,18 @@ export async function runExecutionPlanItem(
   const character = resolveCharacter(item.characterId, keymapOrBindings);
   const workflow = callbacks?.workflowOverride ?? resolveWorkflow(item.workflow);
 
+  const isPreMatchStopped = (): boolean =>
+    isAborted() || Boolean(callbacks?.isPreMatchInterrupted?.());
+
   const ctx: WorkflowExecutionContext = {
     page,
     sensor,
     character,
     difficulty: item.difficulty ?? DifficultyPreset.Heroic,
     isAborted,
+    ...(callbacks?.isPreMatchInterrupted !== undefined
+      ? { isPreMatchInterrupted: callbacks.isPreMatchInterrupted }
+      : {}),
   };
 
   const keymapLabel =
@@ -119,25 +134,89 @@ export async function runExecutionPlanItem(
   console.log(
     `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapLabel}) ===`,
   );
-  if (!callbacks?.skipInitialPrepareRoom) {
-    await workflow.prepareRoom(ctx);
-  }
 
   let completedRuns = Math.max(0, callbacks?.initialCompletedRuns ?? 0);
   let victories = 0;
   let defeats = 0;
   let failures = 0;
   let consecutiveFailures = 0;
+  let needsPrepareRoom = !callbacks?.skipInitialPrepareRoom;
 
   const targetRuns =
     item.stopCondition.kind === StopConditionKind.MaxRuns
       ? item.stopCondition.maxRuns
       : Number.POSITIVE_INFINITY;
 
-  while (completedRuns < targetRuns && !isAborted()) {
-    const waitedForUpdate = await waitIfServerUpdating(ctx, workflow.name);
-    if (waitedForUpdate && !isAborted()) {
+  callbacks?.onPhaseChange?.("preparing");
+
+  if (needsPrepareRoom) {
+    if (isPreMatchStopped() && !isSensorInMatch(sensor, false)) {
+      if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
+        return {
+          workflow: workflow.name,
+          characterId: character.id,
+          completedRuns,
+          victories,
+          defeats,
+          failures,
+          totalDurationMs: Date.now() - startedAt,
+          aborted: isAborted(),
+        };
+      }
+    } else {
       await workflow.prepareRoom(ctx);
+      needsPrepareRoom = false;
+      if (isPreMatchStopped() && !isSensorInMatch(sensor, false)) {
+        if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
+          return {
+            workflow: workflow.name,
+            characterId: character.id,
+            completedRuns,
+            victories,
+            defeats,
+            failures,
+            totalDurationMs: Date.now() - startedAt,
+            aborted: isAborted(),
+          };
+        }
+        needsPrepareRoom = true;
+      }
+    }
+  }
+
+  while (completedRuns < targetRuns && !isAborted()) {
+    callbacks?.onPhaseChange?.("preparing");
+
+    if (needsPrepareRoom) {
+      await workflow.prepareRoom(ctx);
+      needsPrepareRoom = false;
+      if (isPreMatchStopped() && !isSensorInMatch(sensor, false)) {
+        if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
+          break;
+        }
+        needsPrepareRoom = true;
+        continue;
+      }
+    }
+
+    const waitedForUpdate = await waitIfServerUpdating(ctx, workflow.name);
+    if (isPreMatchStopped() && !isSensorInMatch(sensor, false)) {
+      if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
+        break;
+      }
+      needsPrepareRoom = true;
+      continue;
+    }
+    if (waitedForUpdate && !isAborted()) {
+      needsPrepareRoom = true;
+      continue;
+    }
+
+    if (isPreMatchStopped() && !isSensorInMatch(sensor, false)) {
+      if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
+        break;
+      }
+      needsPrepareRoom = true;
       continue;
     }
 
@@ -168,6 +247,7 @@ export async function runExecutionPlanItem(
     }
 
     let result: SingleRunResult;
+    callbacks?.onPhaseChange?.("in-run");
     try {
       result = await workflow.executeRun(ctx);
     } catch (error: unknown) {
@@ -178,22 +258,48 @@ export async function runExecutionPlanItem(
         console.log(`[Run ${runIndex}${totalLabel}] Interrompido pelo usuario.`);
         break;
       }
-      if (await sensor.isMaintenanceOrUpdateActive()) {
+      if (!isSensorInMatch(sensor, true) && isPreMatchStopped()) {
+        if (usePerRunTracing) {
+          await context.tracing.stop().catch(() => {});
+        }
+        result = {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: 0,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      } else if (await sensor.isMaintenanceOrUpdateActive()) {
         if (usePerRunTracing) {
           await context.tracing.stop().catch(() => {});
         }
         await waitIfServerUpdating(ctx, workflow.name);
         if (!isAborted()) {
-          await workflow.prepareRoom(ctx);
+          needsPrepareRoom = true;
         }
         continue;
+      } else {
+        const message = error instanceof Error ? error.message : String(error);
+        result = {
+          outcome: RunOutcome.Failed,
+          durationMs: 0,
+          reason: message,
+        };
       }
-      const message = error instanceof Error ? error.message : String(error);
-      result = {
-        outcome: RunOutcome.Failed,
-        durationMs: 0,
-        reason: message,
-      };
+    } finally {
+      callbacks?.onPhaseChange?.("preparing");
+    }
+
+    if (result.outcome === RunOutcome.PreMatchInterrupted) {
+      if (usePerRunTracing) {
+        await context.tracing.stop().catch(() => {});
+      }
+      console.log(
+        `[Run ${runIndex}${totalLabel}] Preparo interrompido antes do inicio da partida.`,
+      );
+      if (await shouldBreakAtRunBoundary(isAborted, callbacks)) {
+        break;
+      }
+      needsPrepareRoom = true;
+      continue;
     }
 
     if (result.outcome === RunOutcome.Victory) {
@@ -291,7 +397,7 @@ export async function runExecutionPlanItem(
     console.log(
       `Tentando recuperacao (${consecutiveFailures}/${item.maxRetries})...`,
     );
-    await workflow.prepareRoom(ctx);
+    needsPrepareRoom = true;
   }
 
   return {

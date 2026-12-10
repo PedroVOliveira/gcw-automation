@@ -14,6 +14,7 @@ import type {
 import {
   collectChestAndReturnToRoom,
   configureRoomBeforeStart,
+  isPreMatchStopped,
   pickNearestMonster,
   prepareDungeonRoom,
   startMatchFromRoom,
@@ -47,8 +48,22 @@ export class CalnatWorkflow implements Workflow {
 
     try {
       await configureRoomBeforeStart(ctx, LABEL, this.name);
+      if (!sensor.getSnapshot().isInMatch && isPreMatchStopped(ctx)) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log(`[${LABEL}] Iniciando partida na sala...`);
-      await startMatchFromRoom(ctx, LABEL);
+      const started = await startMatchFromRoom(ctx, LABEL);
+      if (!started) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       const outcome = await this.runCalnatLoop(ctx, combat);
 
       if (outcome !== RunOutcome.Victory) {

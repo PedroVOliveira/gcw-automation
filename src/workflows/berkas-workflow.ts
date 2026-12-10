@@ -13,6 +13,7 @@ import type {
 import {
   collectChestAndReturnToRoom,
   configureRoomBeforeStart,
+  isPreMatchStopped,
   prepareDungeonRoom,
   startMatchFromRoom,
 } from "./dungeon-base.js";
@@ -40,8 +41,22 @@ export class BerkasWorkflow implements Workflow {
 
     try {
       await configureRoomBeforeStart(ctx, LABEL);
+      if (!sensor.getSnapshot().isInMatch && isPreMatchStopped(ctx)) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log("[Berkas] Iniciando partida na sala...");
-      await startMatchFromRoom(ctx, LABEL);
+      const started = await startMatchFromRoom(ctx, LABEL);
+      if (!started) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log("[Berkas] Stage 0: correndo para o portal...");
       await this.crossStageZeroPortal(ctx, combat);
       console.log("[Berkas] Stage 1: descendo pelo segundo portal...");

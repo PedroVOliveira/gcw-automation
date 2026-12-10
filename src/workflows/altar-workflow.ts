@@ -14,6 +14,7 @@ import type {
 import {
   collectChestAndReturnToRoom,
   configureRoomBeforeStart,
+  isPreMatchStopped,
   pickNearestMonster,
   prepareDungeonRoom,
   startMatchFromRoom,
@@ -55,8 +56,22 @@ export class AltarWorkflow implements Workflow {
 
     try {
       await configureRoomBeforeStart(ctx, LABEL);
+      if (!sensor.getSnapshot().isInMatch && isPreMatchStopped(ctx)) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log(`[${LABEL}] Iniciando partida na sala...`);
-      await startMatchFromRoom(ctx, LABEL);
+      const started = await startMatchFromRoom(ctx, LABEL);
+      if (!started) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log(`[${LABEL}] Limpando stages ate o boss...`);
       const outcome = await this.clearAllStages(ctx, combat);
 
