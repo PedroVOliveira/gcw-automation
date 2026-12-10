@@ -41,6 +41,19 @@ export interface LogicalPoint {
   readonly y: number;
 }
 
+/** A control with no DOM handle: viewport point plus its `.gcscreen` position. */
+export interface ScreenSpot extends LogicalPoint {
+  readonly gcscreenX: number;
+  readonly gcscreenY: number;
+}
+
+// Taken from the recording of 2026-12-10 that created a Tower room.
+export const SPECIAL_MISSION_SPOTS = {
+  dungeonTab: { x: 99, y: 34, gcscreenX: 27, gcscreenY: 41 },
+  specialMissions: { x: 1097, y: 97, gcscreenX: 1237, gcscreenY: 118 },
+  confirmCreate: { x: 619, y: 428, gcscreenX: 658, gcscreenY: 519 },
+} as const satisfies Record<string, ScreenSpot>;
+
 export const ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY: Readonly<
   Record<number, Readonly<Record<number, LogicalPoint>>>
 > = {
@@ -100,7 +113,11 @@ export const DUNGEON_KEYS = {
   furnace: "hellsfurnace",
   trialForest: "trialforest",
   calnat: "cathal",
+  extinction: "extinction",
 } as const;
+
+export const EXTINCTION_NAME_PATTERN =
+  /Tower of Disappearance|Torre da Extin[cç][aã]o/i;
 
 export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
   readonly [dungeonKey: string, pattern: RegExp]
@@ -110,6 +127,7 @@ export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
   [DUNGEON_KEYS.furnace, /Fornalha|Furnace|Crucible/i],
   [DUNGEON_KEYS.trialForest, /Floresta do Desafio|Trial Forest/i],
   [DUNGEON_KEYS.calnat, /Calnat|Cathal|Explos/i],
+  [DUNGEON_KEYS.extinction, EXTINCTION_NAME_PATTERN],
 ];
 
 export const CALNAT_CONSTANTS = {
@@ -119,6 +137,50 @@ export const CALNAT_CONSTANTS = {
 export const TRIAL_FOREST_CONSTANTS = {
   bossMonsterId: 3,
   portalFallbackX: 4.3,
+} as const;
+
+/** A one-way surface: its height and horizontal span in world units. */
+export type Platform = readonly [y: number, fromX: number, toX: number];
+
+// Footholds of /maps/extinction_towerofextinction0*/map.json in the game,
+// where the surface height is (row + 2) * 0.05.
+const EXTINCTION_MAP_01: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.7, 0.7, 2.9], [0.7, 3.5, 4.5],
+  [1.1, 0, 0.75], [1.1, 1.25, 2.5], [1.1, 3.25, 4.5],
+  [1.5, 0, 1.5], [1.5, 2.25, 4],
+];
+const EXTINCTION_MAP_02: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.7, 0, 1], [0.7, 2.25, 4.5],
+  [1.1, 0, 1.25], [1.1, 2, 3.25], [1.1, 3.75, 4.5],
+  [1.5, 0.5, 2.25], [1.5, 3, 4.5],
+];
+const EXTINCTION_MAP_03: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.65, 0.75, 1.75], [0.7, 0, 0.75], [0.7, 2.75, 3.75], [0.75, 3.75, 4.5],
+  [1.05, 1, 2.75], [1.1, 2.75, 3.75],
+  [1.4, 0, 0.5], [1.45, 0.5, 1.5], [1.55, 3.25, 4.5],
+];
+
+export const EXTINCTION_CONSTANTS = {
+  // The cursed stone stands on every floor and does not hold it back.
+  ignoredMonsterIds: new Set<number>([865]),
+  // Petrifies and then kills with any skill that lands: the fight must be short.
+  gadosenMonsterIds: new Set<number>([869, 876]),
+  petrifiedAnim: "common_stonecurse",
+  // Down pressed off the portal drops through the platform instead.
+  portalToleranceX: 0.06,
+  portalToleranceY: 0.12,
+  portalTapMs: 120,
+  portalCooldownMs: 350,
+  platformsByStage: [
+    EXTINCTION_MAP_01,
+    EXTINCTION_MAP_02,
+    EXTINCTION_MAP_01,
+    EXTINCTION_MAP_02,
+    EXTINCTION_MAP_03,
+  ],
 } as const;
 
 export const ALTAR_CONSTANTS = {
@@ -176,6 +238,7 @@ export enum WorkflowName {
   Furnace = "furnace",
   TrialForest = "trial-forest",
   Calnat = "calnat",
+  Extinction = "extinction",
   Awakening = "awakening",
   ClassQuest = "class-quest",
 }
@@ -186,6 +249,7 @@ export const WORKFLOW_SUPPORTS_MASTER: Record<WorkflowName, boolean> = {
   [WorkflowName.Furnace]: true,
   [WorkflowName.TrialForest]: false,
   [WorkflowName.Calnat]: true,
+  [WorkflowName.Extinction]: false,
   [WorkflowName.Awakening]: false,
   [WorkflowName.ClassQuest]: false,
 };

@@ -3,6 +3,7 @@ import type { Workflow } from "../core/domain.js";
 import { AltarWorkflow } from "./altar-workflow.js";
 import { BerkasWorkflow } from "./berkas-workflow.js";
 import { CalnatWorkflow } from "./calnat-workflow.js";
+import { ExtinctionWorkflow } from "./extinction-workflow.js";
 import { FurnaceWorkflow } from "./furnace-workflow.js";
 import { TrialForestWorkflow } from "./trial-forest-workflow.js";
 
@@ -12,6 +13,7 @@ const WORKFLOWS: Partial<Record<WorkflowName, () => Workflow>> = {
   [WorkflowName.Furnace]: () => new FurnaceWorkflow(),
   [WorkflowName.TrialForest]: () => new TrialForestWorkflow(),
   [WorkflowName.Calnat]: () => new CalnatWorkflow(),
+  [WorkflowName.Extinction]: () => new ExtinctionWorkflow(),
 };
 
 export function resolveWorkflow(rawName: string): Workflow {

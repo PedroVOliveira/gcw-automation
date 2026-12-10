@@ -78,7 +78,7 @@ pnpm run-workflow --plan plans/berkas-starters.json
 
 ### Opções da CLI
 
-- `--workflow, -w`: nome do workflow (`berkas`, `altar`, `furnace`)
+- `--workflow, -w`: nome do workflow (`berkas`, `altar`, `furnace`, `extinction`)
 - `--character, -c`: personagem cadastrado (`elesis`, `lire`, `arme`, `lass`, `ryan`, `ronan`)
 - `--max-runs`: número de vitórias desejadas na execução (padrão: `1`)
 - `--until-depleted`: roda continuamente até interrupção ou limite de falhas

@@ -1059,6 +1059,11 @@
         justify-content: space-between;
         gap: 8px;
       }
+      .potion-notice {
+        margin: 0;
+        font-size: 12px;
+        color: var(--gold-light);
+      }
       .apply-hint {
         margin-top: 8px;
         font-size: 12px;
@@ -1261,6 +1266,7 @@
             <option value="furnace">Fornalha Infernal (furnace)</option>
             <option value="trial-forest">Floresta do Desafio — Speed Farm (trial-forest)</option>
             <option value="calnat">Grande Explosão de Calnat (calnat)</option>
+            <option value="extinction">Torre da Extinção (extinction)</option>
           </select>
 
           <label class="field-label" id="characterChipsLabel">Personagem</label>
@@ -1329,6 +1335,12 @@
                 <button type="button" class="keybind-btn" data-keybind="mpKey">W</button>
               </div>
             </div>
+            <p id="lisnarPotionNotice" class="potion-notice" role="note" hidden>
+              Na Torre da Extinção só funcionam a Poção de HP e a Poção de MP de
+              Lisnar (itens de drop). Equipe-as nos slots das teclas
+              <strong id="lisnarHpKey"></strong> (HP) e
+              <strong id="lisnarMpKey"></strong> (MP).
+            </p>
           </div>
 
           <div class="toggles">
@@ -1605,7 +1617,9 @@
         furnace: true,
         "trial-forest": false,
         calnat: true,
+        extinction: false,
       };
+      const EXTINCTION_WORKFLOW = "extinction";
       let selectedCharacterId = "lass";
       let defaultKeybindings = {
         left: "ArrowLeft",
@@ -1669,6 +1683,9 @@
       const hpEnabledCheckbox = document.getElementById("hpEnabledCheckbox");
       const mpEnabledCheckbox = document.getElementById("mpEnabledCheckbox");
       const resetKeybindingsBtn = document.getElementById("resetKeybindingsBtn");
+      const lisnarPotionNotice = document.getElementById("lisnarPotionNotice");
+      const lisnarHpKey = document.getElementById("lisnarHpKey");
+      const lisnarMpKey = document.getElementById("lisnarMpKey");
       const keybindButtons = Array.from(document.querySelectorAll(".keybind-btn"));
       const startBtn = document.getElementById("startBtn");
       const pauseBtn = document.getElementById("pauseBtn");
@@ -2373,6 +2390,13 @@
             : formatKeyCode(currentKeybindings[field]);
           btn.title = currentKeybindings[field];
         }
+        renderPotionNotice();
+      }
+
+      function renderPotionNotice() {
+        lisnarPotionNotice.hidden = workflowSelect.value !== EXTINCTION_WORKFLOW;
+        lisnarHpKey.textContent = formatKeyCode(currentKeybindings.hpKey);
+        lisnarMpKey.textContent = formatKeyCode(currentKeybindings.mpKey);
       }
 
       function renderGameAudio() {
@@ -2793,6 +2817,7 @@
 
       workflowSelect.onchange = () => {
         syncDifficultyOptions();
+        renderPotionNotice();
         handleConfigChanged();
       };
 

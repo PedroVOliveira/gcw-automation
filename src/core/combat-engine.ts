@@ -4,6 +4,9 @@ import type { GameStateSnapshot, StateSensor } from "./state-sensor.js";
 
 export interface CombatTickOptions {
   readonly allowSkills?: boolean;
+  // Casts as fast as the game accepts: no gap between skills, no skill held
+  // back for a stronger one and the pet alongside them.
+  readonly isBurst?: boolean;
 }
 
 export interface SpatialTarget {
@@ -15,7 +18,16 @@ export interface SpatialTarget {
 const KEY_TAP_DURATION_MS = 55;
 const SKILL_TAP_DURATION_MS = 110;
 const GLOBAL_SKILL_GAP_MS = 1_100;
+const SKILL_RETRY_MS = 1_200;
+// MP thresholds, in the bars of the game's gauge.
+const HEAVY_SKILL_MP = 2.5;
+const STANDARD_SKILL_MP = 2.0;
+const FULL_Z_CHARGE_MP = 3.0;
+const MID_Z_CHARGE_MP = 2.0;
 const BUSY_ANIM_PATTERN = /special\d|meteo_strike|special_atk/i;
+// Elesis animations of the basic attack that the sensor counts as a cast.
+const BASIC_ATTACK_ANIM_PATTERN =
+  /combo_[a-c]|(super_dash|dash_atk\d*|jump_atk|critical_atk|double_atk|special\d_dash)$/i;
 const PLATFORM_DROP_THRESHOLD_Y = 1.2;
 const PLATFORM_JUMP_THRESHOLD_Y = 0.3;
 const CLIMB_APPROACH_RANGE_X = 0.55;
@@ -44,6 +56,8 @@ export class CombatEngine {
   private lastMpPotionAt = 0;
   private lastZChargeAt = 0;
   private lastAnySkillAt = 0;
+  private castAnim: string | null = null;
+  private burstRetryAt = 0;
 
   constructor(page: Page, profile: CombatProfile, sensor?: StateSensor) {
     this.page = page;
@@ -64,6 +78,8 @@ export class CombatEngine {
     this.lastMpPotionAt = 0;
     this.lastZChargeAt = 0;
     this.lastAnySkillAt = 0;
+    this.castAnim = null;
+    this.burstRetryAt = 0;
   }
 
   public async holdKey(code: string): Promise<void> {
@@ -232,31 +248,29 @@ export class CombatEngine {
     }
     this.climbingSince = null;
 
-    const canCastSkillNow =
-      allowSkills &&
-      !BUSY_ANIM_PATTERN.test(player.anim) &&
-      now - this.lastAnySkillAt >= GLOBAL_SKILL_GAP_MS;
-
-    if (canCastSkillNow) {
-      const readyHeavyHotkey = this.pickReadySkill(now, 2.5);
+    const canUseSkills = allowSkills && !BUSY_ANIM_PATTERN.test(player.anim);
+    if (options?.isBurst) {
+      if (canUseSkills && (await this.tryBurst(snapshot, player.anim, now))) {
+        return;
+      }
+    } else if (
+      canUseSkills &&
+      now - this.lastAnySkillAt >= GLOBAL_SKILL_GAP_MS
+    ) {
+      const readyHeavyHotkey = this.pickReadySkill(now, HEAVY_SKILL_MP);
       if (readyHeavyHotkey) {
         await this.tryCastHotkeySkill(readyHeavyHotkey, snapshot.skillCastSeq, now);
         return;
       }
 
       if (
-        this.profile.allowZChargeSkill &&
         !this.hasHeavySkillOffCooldown(now) &&
-        now - this.lastZChargeAt >= this.profile.zChargeCooldownMs
+        (await this.tryZCharge(now))
       ) {
-        this.lastZChargeAt = now;
-        this.lastAnySkillAt = now;
-        await this.castZChargeSkill(3.0);
-        await this.maybeChainMpPotion(Date.now());
         return;
       }
 
-      const readySecondaryHotkey = this.pickReadySkill(now, 2.0);
+      const readySecondaryHotkey = this.pickReadySkill(now, STANDARD_SKILL_MP);
       if (readySecondaryHotkey && !this.hasHeavySkillOffCooldown(now)) {
         await this.tryCastHotkeySkill(
           readySecondaryHotkey,
@@ -266,17 +280,83 @@ export class CombatEngine {
         return;
       }
 
-      if (
-        this.profile.petAttackKey &&
-        now - this.lastPetAt >= this.profile.petCooldownMs
-      ) {
-        this.lastPetAt = now;
-        await this.tapKey(this.profile.petAttackKey, KEY_TAP_DURATION_MS);
+      if (await this.tryPetAttack(now)) {
         return;
       }
     }
 
     await this.tapKey(this.profile.basicAttackKey, KEY_TAP_DURATION_MS);
+  }
+
+  /** Whether it took the tick; if not, the basic attack should follow. */
+  private async tryBurst(
+    snapshot: GameStateSnapshot,
+    anim: string,
+    now: number,
+  ): Promise<boolean> {
+    this.releaseFinishedCast(anim);
+    if (this.castAnim !== null) {
+      return false;
+    }
+    await this.tryPetAttack(now);
+    if (now < this.burstRetryAt) {
+      return false;
+    }
+    // The sensor's MP runs below the game's, so a cast is tried rather than
+    // ruled out. The skill that failed longest ago goes first, or the ones
+    // after it in priority would never be tried.
+    const failedAt = (skill: SkillBinding): number =>
+      this.skillSoftRetryAt.get(skill.id) ?? 0;
+    const skill = this.readySkills(now, STANDARD_SKILL_MP).sort(
+      (a, b) => failedAt(a) - failedAt(b),
+    )[0];
+    if (!skill) {
+      return this.tryZCharge(now);
+    }
+    const isCast = await this.tryCastHotkeySkill(
+      skill,
+      snapshot.skillCastSeq,
+      now,
+      BASIC_ATTACK_ANIM_PATTERN,
+    );
+    if (!isCast) {
+      this.burstRetryAt = Date.now() + SKILL_RETRY_MS;
+    }
+    return isCast;
+  }
+
+  // Skill animations are not all matched by BUSY_ANIM_PATTERN, and without the
+  // global gap a second cast could be recorded as confirmed by the first one.
+  private releaseFinishedCast(anim: string): void {
+    if (anim !== this.castAnim) {
+      this.castAnim = null;
+    }
+  }
+
+  private async tryPetAttack(now: number): Promise<boolean> {
+    if (
+      !this.profile.petAttackKey ||
+      now - this.lastPetAt < this.profile.petCooldownMs
+    ) {
+      return false;
+    }
+    this.lastPetAt = now;
+    await this.tapKey(this.profile.petAttackKey, KEY_TAP_DURATION_MS);
+    return true;
+  }
+
+  private async tryZCharge(now: number): Promise<boolean> {
+    if (
+      !this.profile.allowZChargeSkill ||
+      now - this.lastZChargeAt < this.profile.zChargeCooldownMs
+    ) {
+      return false;
+    }
+    this.lastZChargeAt = now;
+    this.lastAnySkillAt = now;
+    await this.castZChargeSkill(FULL_Z_CHARGE_MP);
+    await this.maybeChainMpPotion(Date.now());
+    return true;
   }
 
   private async maybeJumpOverBlocker(
@@ -332,7 +412,12 @@ export class CombatEngine {
   }
 
   private async castZChargeSkill(currentMp: number): Promise<void> {
-    const holdMs = currentMp >= 3.0 ? 1550 : currentMp >= 2.0 ? 1050 : 550;
+    const holdMs =
+      currentMp >= FULL_Z_CHARGE_MP
+        ? 1550
+        : currentMp >= MID_Z_CHARGE_MP
+          ? 1050
+          : 550;
     await this.tapKey(this.profile.basicAttackKey, holdMs);
   }
 
@@ -355,22 +440,32 @@ export class CombatEngine {
     skill: SkillBinding,
     seqBefore: number,
     now: number,
-  ): Promise<void> {
+    unconfirmingAnim?: RegExp,
+  ): Promise<boolean> {
+    const animBefore = this.sensor?.getSnapshot().player?.anim;
     await this.tapKey(skill.key, SKILL_TAP_DURATION_MS);
     await this.page.waitForTimeout(140);
 
+    const animAfter = this.sensor?.getSnapshot().player?.anim;
     const confirmed =
-      !this.sensor || this.sensor.getSnapshot().skillCastSeq > seqBefore;
+      !this.sensor ||
+      (this.sensor.getSnapshot().skillCastSeq > seqBefore &&
+        !unconfirmingAnim?.test(animAfter ?? ""));
+    this.castAnim =
+      confirmed && animAfter !== undefined && animAfter !== animBefore
+        ? animAfter
+        : null;
 
     if (confirmed) {
       this.skillLastUsedAt.set(skill.id, now);
       this.lastAnySkillAt = now;
       await this.maybeChainMpPotion(Date.now());
-      return;
+      return true;
     }
 
-    this.skillSoftRetryAt.set(skill.id, Date.now() + 1_200);
+    this.skillSoftRetryAt.set(skill.id, Date.now() + SKILL_RETRY_MS);
     await this.maybeChainMpPotion(Date.now());
+    return false;
   }
 
   private async maybeChainMpPotion(now: number): Promise<void> {
@@ -386,7 +481,7 @@ export class CombatEngine {
 
   private hasHeavySkillOffCooldown(now: number): boolean {
     return this.profile.skills.some((skill) => {
-      if (skill.minMp < 2.5) {
+      if (skill.minMp < HEAVY_SKILL_MP) {
         return false;
       }
       const lastUsed = this.skillLastUsedAt.get(skill.id) ?? 0;
@@ -394,30 +489,27 @@ export class CombatEngine {
     });
   }
 
+  /** In priority order. */
+  private readySkills(now: number, minTierMp: number): SkillBinding[] {
+    return this.profile.skills
+      .filter(
+        (skill) =>
+          skill.minMp >= minTierMp &&
+          now >= (this.skillSoftRetryAt.get(skill.id) ?? 0) &&
+          now - (this.skillLastUsedAt.get(skill.id) ?? 0) >= skill.cooldownMs,
+      )
+      .sort((a, b) => a.priority - b.priority);
+  }
+
   private pickReadySkill(
     now: number,
     minTierMp: number,
   ): SkillBinding | null {
-    const sorted = [...this.profile.skills].sort(
-      (a, b) => a.priority - b.priority,
-    );
+    return this.readySkills(now, minTierMp)[0] ?? null;
+  }
 
-    for (const skill of sorted) {
-      if (skill.minMp < minTierMp) {
-        continue;
-      }
-      const softRetryUntil = this.skillSoftRetryAt.get(skill.id) ?? 0;
-      if (now < softRetryUntil) {
-        continue;
-      }
-      const lastUsed = this.skillLastUsedAt.get(skill.id) ?? 0;
-      if (now - lastUsed < skill.cooldownMs) {
-        continue;
-      }
-      return skill;
-    }
-
-    return null;
+  public async usePotionsIfNeeded(snapshot: GameStateSnapshot): Promise<void> {
+    await this.maybeUsePotions(snapshot, Date.now());
   }
 
   private async maybeUsePotions(

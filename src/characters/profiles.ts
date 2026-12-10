@@ -35,6 +35,13 @@ const DEFAULT_SKILLS: readonly SkillBinding[] = [
     cooldownMs: 8_000,
     minMp: 2.0,
   },
+  {
+    id: "skill-a",
+    key: "KeyA",
+    priority: 5,
+    cooldownMs: 10_000,
+    minMp: 2.0,
+  },
 ];
 
 export function createStandardCombatProfile(
