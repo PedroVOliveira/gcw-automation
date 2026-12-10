@@ -94,6 +94,8 @@ export interface UiServerOptions {
   readonly isPackaged?: boolean;
   readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
   readonly openBrowserSession?: () => Promise<PersistentGameSession>;
+  /** Runs before Playwright connects to the game browser. */
+  readonly beforeBrowserConnect?: () => Promise<void>;
   readonly workflowOverride?: Workflow;
   readonly runAutomation?: (
     request: UiAutomationRequest,
@@ -367,10 +369,12 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     },
   };
 
-  const openBrowserSession = (): Promise<PersistentGameSession> =>
-    options.openBrowserSession
+  const openBrowserSession = async (): Promise<PersistentGameSession> => {
+    await options.beforeBrowserConnect?.();
+    return options.openBrowserSession
       ? options.openBrowserSession()
       : openGameBrowserSession();
+  };
 
   const resolveRecordingsDir = (): { readonly recordingsDir?: string } =>
     options.dataDir !== undefined

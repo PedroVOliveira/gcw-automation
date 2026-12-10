@@ -16,6 +16,7 @@ export interface GameViewAdapter {
   setVisible(visible: boolean): void;
   reload(): void;
   openDevTools(): void;
+  closeDevTools?(): Promise<boolean>;
   setAudioMuted?(muted: boolean): void;
   setAudioVolume?(volume: number, muted: boolean): void;
 }
@@ -98,6 +99,11 @@ export class GameViewController {
 
   reload(): void {
     this.view.reload();
+  }
+
+  /** Resolves true when there was a DevTools window to close. */
+  async closeDevTools(): Promise<boolean> {
+    return (await this.view.closeDevTools?.()) ?? false;
   }
 
   openDevTools(): boolean {

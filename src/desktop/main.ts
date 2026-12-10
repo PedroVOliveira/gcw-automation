@@ -25,6 +25,8 @@ const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "preload.cjs");
 const GAME_PRELOAD_PATH = path.join(CURRENT_DIR, "game-preload.cjs");
 const GAME_SESSION_PARTITION = "persist:gcw-game";
+const DEVTOOLS_WINDOW_SIZE = { width: 1000, height: 700 } as const;
+const DEVTOOLS_CLOSE_TIMEOUT_MS = 2_000;
 
 const REQUESTED_CDP_PORT = resolveCdpPortSwitch(process.env.GCW_CDP_PORT);
 app.commandLine.appendSwitch(
@@ -63,10 +65,68 @@ function isValidStageRect(value: unknown): value is StageRect {
   );
 }
 
+// DevTools gets its own window so it opens on the app's display, in front.
+function createGameDevToolsWindow(view: WebContentsView): {
+  open(): void;
+  close(): Promise<boolean>;
+} {
+  let toolsWindow: BrowserWindow | null = null;
+
+  return {
+    open(): void {
+      if (view.webContents.isDestroyed()) {
+        return;
+      }
+      if (toolsWindow) {
+        toolsWindow.show();
+        toolsWindow.focus();
+        return;
+      }
+      const owner = mainWindow?.getBounds();
+      toolsWindow = new BrowserWindow({
+        ...DEVTOOLS_WINDOW_SIZE,
+        ...(owner
+          ? {
+              x: Math.round(
+                owner.x + (owner.width - DEVTOOLS_WINDOW_SIZE.width) / 2,
+              ),
+              y: Math.round(
+                owner.y + (owner.height - DEVTOOLS_WINDOW_SIZE.height) / 2,
+              ),
+            }
+          : {}),
+        title: "DevTools do Jogo",
+      });
+      toolsWindow.on("closed", () => {
+        toolsWindow = null;
+        if (!view.webContents.isDestroyed()) {
+          view.webContents.closeDevTools();
+        }
+      });
+      view.webContents.setDevToolsWebContents(toolsWindow.webContents);
+      view.webContents.openDevTools({ mode: "detach" });
+    },
+    async close(): Promise<boolean> {
+      const current = toolsWindow;
+      if (!current) {
+        return false;
+      }
+      const closed = new Promise<void>((resolve) => {
+        current.once("closed", () => resolve());
+        setTimeout(resolve, DEVTOOLS_CLOSE_TIMEOUT_MS);
+      });
+      current.destroy();
+      await closed;
+      return true;
+    },
+  };
+}
+
 function createWebContentsViewAdapter(
   view: WebContentsView,
   buildSetAudioScript: (volume: number, muted: boolean) => string,
 ): GameViewAdapter {
+  const devTools = createGameDevToolsWindow(view);
   return {
     setBounds(rect: StageRect): void {
       view.setBounds({
@@ -90,9 +150,10 @@ function createWebContentsViewAdapter(
       }
     },
     openDevTools(): void {
-      if (!view.webContents.isDestroyed()) {
-        view.webContents.openDevTools({ mode: "detach" });
-      }
+      devTools.open();
+    },
+    closeDevTools(): Promise<boolean> {
+      return devTools.close();
     },
     setAudioMuted(muted: boolean): void {
       if (!view.webContents.isDestroyed()) {
@@ -224,7 +285,15 @@ async function createMainWindow(): Promise<void> {
     import("../core/game-audio.js"),
   ]);
   const initialSettings = await loadUserSettings(userDataDir);
-  const server = await startUiServer(0);
+  const server = await startUiServer(0, {
+    // An open DevTools target can stall Playwright's CDP connection.
+    beforeBrowserConnect: async () => {
+      if (await gameViewController?.closeDevTools()) {
+        console.log("DevTools do Jogo fechado para conectar a automacao.");
+      }
+      mainWindow?.webContents.closeDevTools();
+    },
+  });
   uiServerClose = server.close;
 
   mainWindow = new BrowserWindow({
