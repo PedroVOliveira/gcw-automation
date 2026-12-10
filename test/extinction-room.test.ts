@@ -9,7 +9,6 @@ import {
   DifficultyPreset,
   GAME_LOBBY_URL,
   KeymapPreset,
-  RunOutcome,
 } from "../src/core/constants.js";
 import type { WorkflowExecutionContext } from "../src/core/domain.js";
 import { StateSensor } from "../src/core/state-sensor.js";
@@ -67,6 +66,7 @@ function createGame(options: GameOptions = {}) {
   let url: string = GAME_LOBBY_URL;
   let currentDungeon = "";
   let leftRooms = 0;
+  let isCombatReached = false;
 
   const emit = (payload: unknown): void => {
     for (const listener of frameListeners) {
@@ -119,7 +119,10 @@ function createGame(options: GameOptions = {}) {
       }
     },
     isClosed: () => false,
-    waitForTimeout: async () => {},
+    // These tests stop at the match start: the first combat tick ends the run.
+    waitForTimeout: async () => {
+      isCombatReached = url === MATCH_URL;
+    },
     evaluate: async (fn: { readonly name?: string }) =>
       fn.name === "readDomRoom" && options.domRoomName
         ? {
@@ -247,7 +250,7 @@ function createGame(options: GameOptions = {}) {
     sensor,
     character: resolveCharacter("elesis", KeymapPreset.Arrows),
     difficulty: options.difficulty ?? DifficultyPreset.Normal,
-    isAborted: () => false,
+    isAborted: () => isCombatReached,
   };
 
   return {
@@ -337,15 +340,4 @@ describe("Torre da Extincao: inicio da partida", () => {
       assert.equal(game.sensor.getSnapshot().isInMatch, true);
     });
   }
-
-  it("falha com motivo claro enquanto o combate dos andares nao existe", async () => {
-    const game = createGame();
-    const workflow = new ExtinctionWorkflow();
-
-    await workflow.prepareRoom(game.ctx);
-    const result = await workflow.executeRun(game.ctx);
-
-    assert.equal(result.outcome, RunOutcome.Failed);
-    assert.match(result.reason ?? "", /nao implementado/);
-  });
 });

@@ -136,6 +136,42 @@ export const TRIAL_FOREST_CONSTANTS = {
   portalFallbackX: 4.3,
 } as const;
 
+/** A one-way surface: its height and horizontal span in world units. */
+export type Platform = readonly [y: number, fromX: number, toX: number];
+
+// Footholds of /maps/extinction_towerofextinction0*/map.json in the game,
+// where the surface height is (row + 2) * 0.05.
+const EXTINCTION_MAP_01: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.7, 0.7, 2.9], [0.7, 3.5, 4.5],
+  [1.1, 0, 0.75], [1.1, 1.25, 2.5], [1.1, 3.25, 4.5],
+  [1.5, 0, 1.5], [1.5, 2.25, 4],
+];
+const EXTINCTION_MAP_02: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.7, 0, 1], [0.7, 2.25, 4.5],
+  [1.1, 0, 1.25], [1.1, 2, 3.25], [1.1, 3.75, 4.5],
+  [1.5, 0.5, 2.25], [1.5, 3, 4.5],
+];
+const EXTINCTION_MAP_03: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.65, 0.75, 1.75], [0.7, 0, 0.75], [0.7, 2.75, 3.75], [0.75, 3.75, 4.5],
+  [1.05, 1, 2.75], [1.1, 2.75, 3.75],
+  [1.4, 0, 0.5], [1.45, 0.5, 1.5], [1.55, 3.25, 4.5],
+];
+
+export const EXTINCTION_CONSTANTS = {
+  // The cursed stone stands on every floor and does not hold it back.
+  ignoredMonsterIds: new Set<number>([865]),
+  platformsByStage: [
+    EXTINCTION_MAP_01,
+    EXTINCTION_MAP_02,
+    EXTINCTION_MAP_01,
+    EXTINCTION_MAP_02,
+    EXTINCTION_MAP_03,
+  ],
+} as const;
+
 export const ALTAR_CONSTANTS = {
   portalX: 2.75,
   portalY: 1.795,

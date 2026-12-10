@@ -1,17 +1,49 @@
-import { DUNGEON_KEYS, RunOutcome, WorkflowName } from "../core/constants.js";
+import { CombatEngine } from "../core/combat-engine.js";
+import {
+  BERKAS_CONSTANTS,
+  DUNGEON_KEYS,
+  EXTINCTION_CONSTANTS,
+  RunOutcome,
+  WorkflowName,
+} from "../core/constants.js";
 import type {
   SingleRunResult,
   Workflow,
   WorkflowExecutionContext,
 } from "../core/domain.js";
+import type { MonsterSnapshot } from "../core/state-sensor.js";
 import {
+  collectChestAndReturnToRoom,
   prepareAndStartMatchIfNeeded,
   prepareDungeonRoom,
 } from "./dungeon-base.js";
+import { nextRouteStep } from "./platform-route.js";
 
 const LABEL = "Torre da Extincao";
-const COMBAT_NOT_IMPLEMENTED_REASON =
-  "Combate dos andares da Torre da Extincao ainda nao implementado";
+const COMBAT_TICK_MS = 75;
+const TAKEOFF_TOLERANCE_X = 0.06;
+const JUMP_TAP_MS = 200;
+const DROP_TAP_MS = 90;
+// Time to rise and land on a platform one level up.
+const JUMP_DURATION_MS = 800;
+const DROP_COOLDOWN_MS = 450;
+// The game ends the run about 9s after a death.
+const DEFEAT_CONFIRM_MS = 12_000;
+
+/** Bosses of every variant outclass the other monsters in max HP. */
+function pickTarget(
+  living: readonly MonsterSnapshot[],
+): MonsterSnapshot | null {
+  return living
+    .filter(
+      (monster) =>
+        !EXTINCTION_CONSTANTS.ignoredMonsterIds.has(monster.monsterId),
+    )
+    .reduce<MonsterSnapshot | null>(
+      (best, current) => (!best || current.maxHp > best.maxHp ? current : best),
+      null,
+    );
+}
 
 export class ExtinctionWorkflow implements Workflow {
   public readonly name = WorkflowName.Extinction;
@@ -30,20 +62,129 @@ export class ExtinctionWorkflow implements Workflow {
     ctx: WorkflowExecutionContext,
   ): Promise<SingleRunResult> {
     const startedAt = Date.now();
-    const isInMatch = await prepareAndStartMatchIfNeeded(ctx, LABEL, this.name);
-    if (!isInMatch) {
+    const { page, sensor, character } = ctx;
+    const combat = new CombatEngine(page, character.combatProfile, sensor);
+
+    combat.resetCooldowns();
+
+    try {
+      const isInMatch = await prepareAndStartMatchIfNeeded(
+        ctx,
+        LABEL,
+        this.name,
+      );
+      if (!isInMatch) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
+
+      const outcome = await this.clearFloors(ctx, combat);
+      if (outcome !== RunOutcome.Victory) {
+        return {
+          outcome,
+          durationMs: Date.now() - startedAt,
+          reason:
+            outcome === RunOutcome.Aborted
+              ? "Interrompido pelo usuario"
+              : "Personagem derrotado ou timeout no combate",
+        };
+      }
+
+      console.log(`[${LABEL}] Vitoria! Coletando bau e voltando para a sala...`);
+      await collectChestAndReturnToRoom(ctx, combat, DUNGEON_KEYS.extinction);
+
       return {
-        outcome: RunOutcome.PreMatchInterrupted,
+        outcome: RunOutcome.Victory,
         durationMs: Date.now() - startedAt,
-        reason: "Interrompido antes do inicio da partida",
       };
+    } finally {
+      await combat.releaseAllKeys();
+    }
+  }
+
+  // The game moves to the next floor by itself once the boss dies, so the
+  // portal it announces is never read.
+  private async clearFloors(
+    ctx: WorkflowExecutionContext,
+    combat: CombatEngine,
+  ): Promise<RunOutcome> {
+    const { page, sensor, character, isAborted } = ctx;
+    const { movement, attackRangeX } = character.combatProfile;
+    const deadline = Date.now() + BERKAS_CONSTANTS.combatTimeoutMs;
+    let lastLoggedStage: number | null = null;
+    let lastDropAt = 0;
+    let jumpingUntil = 0;
+    let zeroHpSince: number | null = null;
+
+    while (Date.now() < deadline) {
+      if (isAborted()) {
+        return RunOutcome.Aborted;
+      }
+
+      const snap = sensor.getSnapshot();
+      if (snap.won) {
+        return RunOutcome.Victory;
+      }
+
+      // The game also calls finish after a death, so HP is checked first. No
+      // key is sent meanwhile: it could spend Lisnar's Prayer to revive.
+      if (snap.player && snap.player.maxHp > 0 && snap.player.hp <= 0) {
+        zeroHpSince = zeroHpSince ?? Date.now();
+        await combat.releaseAllKeys();
+        if (
+          snap.finishedApiSeen ||
+          Date.now() - zeroHpSince >= DEFEAT_CONFIRM_MS
+        ) {
+          return RunOutcome.Defeat;
+        }
+        await page.waitForTimeout(COMBAT_TICK_MS);
+        continue;
+      }
+      zeroHpSince = null;
+
+      if (snap.finishedApiSeen) {
+        return RunOutcome.Victory;
+      }
+
+      if (snap.stage !== null && snap.stage !== lastLoggedStage) {
+        lastLoggedStage = snap.stage;
+        await combat.releaseMovementKeys();
+        console.log(`[${LABEL}] Andar ${snap.stage + 1} ativo.`);
+      }
+
+      const { player } = snap;
+      const target = pickTarget(sensor.getLivingMonstersForCurrentStage());
+      // Steering during a jump would carry the character past the ledge.
+      if (!player || !target || Date.now() < jumpingUntil) {
+        await combat.releaseMovementKeys();
+        await page.waitForTimeout(COMBAT_TICK_MS);
+        continue;
+      }
+
+      const platforms =
+        EXTINCTION_CONSTANTS.platformsByStage[player.stage] ?? [];
+      const step = nextRouteStep(platforms, player, target, attackRangeX);
+      if (step.kind === "arrived") {
+        // Level changes are the route's job, not the combat engine's.
+        await combat.tickAgainstTarget(snap, { x: target.x, y: player.y });
+      } else if (
+        await combat.moveTowardX(player.x, step.takeoffX, TAKEOFF_TOLERANCE_X)
+      ) {
+        if (step.kind === "jump") {
+          jumpingUntil = Date.now() + JUMP_DURATION_MS;
+          await combat.tapKey(movement.up, JUMP_TAP_MS);
+        } else if (Date.now() - lastDropAt >= DROP_COOLDOWN_MS) {
+          lastDropAt = Date.now();
+          await combat.tapKey(movement.down, DROP_TAP_MS);
+        }
+      }
+
+      await page.waitForTimeout(COMBAT_TICK_MS);
     }
 
-    console.error(`[${LABEL}] ${COMBAT_NOT_IMPLEMENTED_REASON}.`);
-    return {
-      outcome: RunOutcome.Failed,
-      durationMs: Date.now() - startedAt,
-      reason: COMBAT_NOT_IMPLEMENTED_REASON,
-    };
+    return RunOutcome.Failed;
   }
 }

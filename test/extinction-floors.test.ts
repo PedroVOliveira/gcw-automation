@@ -1,0 +1,507 @@
+import assert from "node:assert/strict";
+import { describe, it, mock } from "node:test";
+import type { Page } from "playwright";
+import { resolveCharacter } from "../src/characters/registry.js";
+import {
+  DifficultyPreset,
+  KeymapPreset,
+  RunOutcome,
+} from "../src/core/constants.js";
+import type { WorkflowExecutionContext } from "../src/core/domain.js";
+import type { MonsterSnapshot, StateSensor } from "../src/core/state-sensor.js";
+import { ExtinctionWorkflow } from "../src/workflows/extinction-workflow.js";
+
+type Platform = readonly [y: number, fromX: number, toX: number];
+
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+interface Foe extends Point {
+  readonly id: number;
+  readonly maxHp: number;
+  /** The floor ends when every boss on it is dead. */
+  readonly isBoss?: boolean;
+}
+
+interface Floor {
+  readonly platforms: readonly Platform[];
+  readonly spawn: Point;
+  readonly foes: readonly Foe[];
+}
+
+// Footholds of the game's three Tower maps: world height is (row + 2) * 0.05.
+const MAP_01: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.7, 0.7, 2.9], [0.7, 3.5, 4.5],
+  [1.1, 0, 0.75], [1.1, 1.25, 2.5], [1.1, 3.25, 4.5],
+  [1.5, 0, 1.5], [1.5, 2.25, 4],
+];
+const MAP_02: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.7, 0, 1], [0.7, 2.25, 4.5],
+  [1.1, 0, 1.25], [1.1, 2, 3.25], [1.1, 3.75, 4.5],
+  [1.5, 0.5, 2.25], [1.5, 3, 4.5],
+];
+const MAP_03: readonly Platform[] = [
+  [0.3, 0, 4.5],
+  [0.65, 0.75, 1.75], [0.7, 0, 0.75], [0.7, 2.75, 3.75], [0.75, 3.75, 4.5],
+  [1.05, 1, 2.75], [1.1, 2.75, 3.75],
+  [1.4, 0, 0.5], [1.45, 0.5, 1.5], [1.55, 3.25, 4.5],
+];
+
+// Monster ids and positions seen in the Heroic recording.
+const CURSED_STONE: Foe = { id: 865, x: 2.25, y: 0.3, maxHp: 196_917 };
+const GORGOS_FLOOR: Floor = {
+  platforms: MAP_01,
+  spawn: { x: 0.25, y: 0.3 },
+  foes: [
+    { id: 866, x: 1.2, y: 0.7, maxHp: 187_005, isBoss: true },
+    { id: 866, x: 2.66, y: 0.7, maxHp: 187_005, isBoss: true },
+    { id: 882, x: 1.99, y: 0.3, maxHp: 8_561 },
+  ],
+};
+const GADOSEN_FLOOR: Floor = {
+  platforms: MAP_02,
+  spawn: { x: 0.6, y: 1.5 },
+  foes: [{ id: 869, x: 1.56, y: 0.3, maxHp: 337_021, isBoss: true }],
+};
+const KAMIKI_FLOOR: Floor = {
+  platforms: MAP_01,
+  spawn: { x: 0.6, y: 1.5 },
+  foes: [{ id: 867, x: 1.42, y: 0.7, maxHp: 323_891, isBoss: true }],
+};
+const GAIKOZ_FLOOR: Floor = {
+  platforms: MAP_02,
+  spawn: { x: 0.6, y: 1.5 },
+  foes: [{ id: 868, x: 2.62, y: 0.7, maxHp: 337_630, isBoss: true }],
+};
+const CAZEAJE_FLOOR: Floor = {
+  platforms: MAP_03,
+  spawn: { x: 0.6, y: 1.45 },
+  foes: [{ id: 877, x: 2.3, y: 0.3, maxHp: 901_313, isBoss: true }],
+};
+const RECORDED_TOWER: readonly Floor[] = [
+  GORGOS_FLOOR,
+  GADOSEN_FLOOR,
+  KAMIKI_FLOOR,
+  GAIKOZ_FLOOR,
+  CAZEAJE_FLOOR,
+];
+
+// Observed in the game: walk speed, jump height and time to the apex.
+const WALK_SPEED = 0.37;
+const DASH_SPEED = 1;
+const DOUBLE_TAP_MS = 150;
+const JUMP_HEIGHT = 0.47;
+const APEX_SECONDS = 0.45;
+const GRAVITY = (2 * JUMP_HEIGHT) / APEX_SECONDS ** 2;
+const STEP_MS = 10;
+const HITS_TO_KILL = 3;
+const HIT_RANGE_X = 0.45;
+const HIT_RANGE_Y = 0.15;
+const STAGE_TRANSITION_MS = 1_500;
+const SIMULATION_LIMIT_MS = 180_000;
+
+const ATTACK_KEYS = new Set(["KeyZ", "KeyG", "KeyD", "KeyB", "KeyS"]);
+
+interface TowerOptions {
+  readonly floors?: readonly Floor[];
+  /** The floor the character is already on; its index picks the game map. */
+  readonly startStage?: number;
+  readonly diesAfterMs?: number;
+}
+
+// Observed in the defeat recording: the game ends the run by itself.
+const FINISH_AFTER_DEATH_MS = 8_600;
+// A tick already under way when the character dies may still finish its taps.
+const REACTION_MS = 500;
+
+function createTower(options: TowerOptions = {}) {
+  const floors = options.floors ?? RECORDED_TOWER;
+  const character = resolveCharacter("elesis", KeymapPreset.Arrows);
+  const { movement } = character.combatProfile;
+
+  const held = new Set<string>();
+  const hitIds: number[] = [];
+  const clearedFloors: number[] = [];
+  const releasedAt = new Map<string, number>();
+  let elapsed = 0;
+  let stage = options.startStage ?? 0;
+  let x = 0;
+  let y = 0;
+  let verticalSpeed = 0;
+  let isGrounded = false;
+  let facingRight = true;
+  let dashKey: string | null = null;
+  let droppedFrom: number | null = null;
+  let hits: number[] = [];
+  let clearedAt: number | null = null;
+  let won = false;
+  let isInMatch = true;
+  let chestPicked = false;
+  let finishedApiSeen = false;
+  const pressedAfterBoss: string[] = [];
+  const pressedAfterDeath: string[] = [];
+  const isDead = (): boolean =>
+    options.diesAfterMs !== undefined && elapsed >= options.diesAfterMs;
+
+  const floor = (): Floor => {
+    const current = floors[stage];
+    assert.ok(current, `no floor ${stage}`);
+    return current;
+  };
+
+  const enterFloor = (): void => {
+    ({ x, y } = floor().spawn);
+    verticalSpeed = 0;
+    isGrounded = false;
+    droppedFrom = null;
+    hits = floor().foes.map(() => 0);
+    clearedAt = null;
+  };
+  enterFloor();
+
+  const isOver = ([, fromX, toX]: Platform): boolean => x >= fromX && x <= toX;
+  const isAlive = (index: number): boolean => (hits[index] ?? 0) < HITS_TO_KILL;
+
+  const step = (): void => {
+    elapsed += STEP_MS;
+    if (
+      options.diesAfterMs !== undefined &&
+      elapsed >= options.diesAfterMs + FINISH_AFTER_DEATH_MS
+    ) {
+      finishedApiSeen = true;
+      isInMatch = false;
+    }
+    const seconds = STEP_MS / 1_000;
+    const direction =
+      Number(held.has(movement.right)) - Number(held.has(movement.left));
+    const speed = dashKey && held.has(dashKey) ? DASH_SPEED : WALK_SPEED;
+    x = Math.min(4.5, Math.max(0, x + direction * speed * seconds));
+    if (direction !== 0) {
+      facingRight = direction > 0;
+    }
+    if (isGrounded && !floor().platforms.some((p) => p[0] === y && isOver(p))) {
+      isGrounded = false;
+    }
+    if (!isGrounded) {
+      const previousY = y;
+      verticalSpeed -= GRAVITY * seconds;
+      y += verticalSpeed * seconds;
+      // Platforms are one-way: only a falling character lands.
+      const landing = floor().platforms.find(
+        (p) =>
+          verticalSpeed < 0 &&
+          p[0] !== droppedFrom &&
+          previousY >= p[0] &&
+          y <= p[0] &&
+          isOver(p),
+      );
+      if (landing) {
+        y = landing[0];
+        verticalSpeed = 0;
+        isGrounded = true;
+        droppedFrom = null;
+      }
+    }
+
+    const bosses = floor().foes.map((foe, index) => !foe.isBoss || !isAlive(index));
+    if (clearedAt === null && bosses.every(Boolean)) {
+      clearedAt = elapsed;
+      clearedFloors.push(stage);
+    }
+    if (clearedAt !== null && elapsed - clearedAt >= STAGE_TRANSITION_MS) {
+      if (stage === floors.length - 1) {
+        won = true;
+      } else {
+        stage += 1;
+        enterFloor();
+      }
+    }
+  };
+
+  const advance = (ms: number): void => {
+    for (let t = 0; t < ms; t += STEP_MS) {
+      step();
+    }
+    mock.timers.tick(ms);
+  };
+
+  const attack = (): void => {
+    floor().foes.forEach((foe, index) => {
+      const ahead = facingRight ? foe.x - x : x - foe.x;
+      if (
+        isAlive(index) &&
+        Math.abs(foe.x - x) <= HIT_RANGE_X &&
+        ahead >= -0.05 &&
+        Math.abs(foe.y - y) <= HIT_RANGE_Y
+      ) {
+        hits[index] = (hits[index] ?? 0) + 1;
+        hitIds.push(foe.id);
+      }
+    });
+  };
+
+  const press = (key: string): void => {
+    if (clearedAt !== null && !won) {
+      pressedAfterBoss.push(key);
+    }
+    if (isDead() && elapsed >= (options.diesAfterMs ?? 0) + REACTION_MS) {
+      pressedAfterDeath.push(key);
+    }
+    if (key === movement.left || key === movement.right) {
+      facingRight = key === movement.right;
+      const released = releasedAt.get(key) ?? Number.NEGATIVE_INFINITY;
+      dashKey = elapsed - released <= DOUBLE_TAP_MS ? key : null;
+    }
+    if (key === movement.up && isGrounded) {
+      isGrounded = false;
+      verticalSpeed = GRAVITY * APEX_SECONDS;
+    }
+    if (key === movement.down && isGrounded && y > 0.31) {
+      isGrounded = false;
+      droppedFrom = y;
+    }
+    if (ATTACK_KEYS.has(key)) {
+      attack();
+    }
+    if (won && key === "Digit2") {
+      chestPicked = true;
+    } else if (chestPicked && key === "KeyZ") {
+      isInMatch = false;
+    }
+  };
+
+  const keyDown = async (key: string): Promise<void> => {
+    held.add(key);
+    press(key);
+  };
+  const keyUp = async (key: string): Promise<void> => {
+    held.delete(key);
+    releasedAt.set(key, elapsed);
+  };
+  const noElement = {
+    first: () => noElement,
+    last: () => noElement,
+    isVisible: async () => false,
+    click: async () => {},
+  };
+  const page = {
+    url: () => "https://game.grandchaseweb.com.br/game.html",
+    evaluate: async () => null,
+    waitForTimeout: async (ms: number) => advance(ms),
+    mouse: { click: async () => {} },
+    locator: () => noElement,
+    keyboard: {
+      down: keyDown,
+      up: keyUp,
+      press: async (key: string) => {
+        await keyDown(key);
+        await keyUp(key);
+      },
+    },
+  } as unknown as Page;
+
+  const monsters = (): MonsterSnapshot[] =>
+    [...floor().foes, CURSED_STONE].map((foe, slot) => ({
+      slot,
+      monsterId: foe.id,
+      x: foe.x,
+      y: foe.y,
+      facingRight: false,
+      anim: "wait",
+      hp: foe === CURSED_STONE || isAlive(slot) ? foe.maxHp : 0,
+      maxHp: foe.maxHp,
+    }));
+
+  const snapshot = () => ({
+    isInMatch,
+    isInLobby: !isInMatch,
+    won,
+    finishedApiSeen,
+    chestPickedApiSeen: chestPicked,
+    room: isInMatch ? null : { dungeon: "extinction", state: "waiting" },
+    stage,
+    mp: 4,
+    skillCastSeq: 0,
+    player: {
+      x,
+      y,
+      facingRight,
+      hp: isDead() ? 0 : 4_702,
+      maxHp: 4_702,
+      anim: "elesis_wait",
+      stage,
+    },
+  });
+
+  const sensor = {
+    getSnapshot: snapshot,
+    getLivingMonstersForCurrentStage: () => monsters().filter((m) => m.hp > 0),
+    getPortalForCurrentStage: () =>
+      clearedAt === null ? null : { x: 4, y: 1.1, gate: false, stage },
+    resetMatchState: () => {},
+    waitFor: async (
+      predicate: (snap: ReturnType<typeof snapshot>) => boolean,
+    ) => predicate(snapshot()),
+  } as unknown as StateSensor;
+
+  const ctx: WorkflowExecutionContext = {
+    page,
+    sensor,
+    character,
+    difficulty: DifficultyPreset.Heroic,
+    isAborted: () => elapsed >= SIMULATION_LIMIT_MS,
+  };
+
+  return {
+    ctx,
+    held,
+    hitIds,
+    clearedFloors,
+    pressedAfterBoss,
+    pressedAfterDeath,
+    isBackInRoom: () => !isInMatch,
+  };
+}
+
+async function runTower(tower: ReturnType<typeof createTower>) {
+  mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  try {
+    return await new ExtinctionWorkflow().executeRun(tower.ctx);
+  } finally {
+    mock.timers.reset();
+  }
+}
+
+/** A map 01 floor with a single boss. */
+function oneBossFloor(spawn: Point, boss: Point): Floor {
+  return {
+    platforms: MAP_01,
+    spawn,
+    foes: [{ id: 866, ...boss, maxHp: 187_005, isBoss: true }],
+  };
+}
+
+// The first stage of the tower that uses each map.
+const MAP_STAGES = { "01": 0, "02": 1, "03": 4 } as const;
+
+/** A tower that starts and ends on one map, with a single boss at `boss`. */
+function oneBossTower(
+  map: keyof typeof MAP_STAGES,
+  spawn: Point,
+  boss: Point,
+) {
+  const platforms = { "01": MAP_01, "02": MAP_02, "03": MAP_03 }[map];
+  const floor: Floor = {
+    platforms,
+    spawn,
+    foes: [{ id: 866, ...boss, maxHp: 187_005, isBoss: true }],
+  };
+  const startStage = MAP_STAGES[map];
+  return createTower({
+    floors: Array.from({ length: startStage + 1 }, () => floor),
+    startStage,
+  });
+}
+
+describe("Torre da Extincao: andares", () => {
+  it("vence os 5 andares, coleta o bau, volta para a sala e solta as teclas", async () => {
+    const level = (floor: Floor): Floor => ({
+      ...floor,
+      spawn: { x: floor.spawn.x, y: 0.3 },
+      foes: floor.foes.map((foe) => ({ ...foe, y: 0.3 })),
+    });
+    const tower = createTower({ floors: RECORDED_TOWER.map(level) });
+
+    const result = await runTower(tower);
+
+    assert.equal(result.outcome, RunOutcome.Victory);
+    assert.deepEqual(tower.clearedFloors, [0, 1, 2, 3, 4]);
+    assert.ok(tower.isBackInRoom());
+    assert.deepEqual([...tower.held], []);
+  });
+
+  it("vence a torre com os bosses e os pontos de entrada da gravacao", async () => {
+    const tower = createTower();
+
+    const result = await runTower(tower);
+
+    assert.equal(result.outcome, RunOutcome.Victory);
+    assert.deepEqual(tower.clearedFloors, [0, 1, 2, 3, 4]);
+  });
+
+  const routes: ReadonlyArray<
+    readonly [map: keyof typeof MAP_STAGES, from: Point, to: Point]
+  > = [
+    // Climbing, including from under no platform at all.
+    ["01", { x: 0.25, y: 0.3 }, { x: 1.2, y: 0.7 }],
+    ["01", { x: 3.2, y: 0.3 }, { x: 2.66, y: 0.7 }],
+    ["01", { x: 0.2, y: 0.3 }, { x: 3, y: 1.5 }],
+    ["02", { x: 1.6, y: 0.3 }, { x: 2.62, y: 0.7 }],
+    ["02", { x: 0.4, y: 0.3 }, { x: 4, y: 1.5 }],
+    ["03", { x: 2.3, y: 0.3 }, { x: 4.2, y: 1.55 }],
+    // Dropping, one platform at a time.
+    ["01", { x: 0.5, y: 1.5 }, { x: 4.2, y: 0.3 }],
+    ["02", { x: 4.4, y: 1.5 }, { x: 0.2, y: 0.3 }],
+    ["02", { x: 2, y: 1.5 }, { x: 2.6, y: 0.7 }],
+    ["03", { x: 0.6, y: 1.45 }, { x: 3.2, y: 0.7 }],
+    // Same height on the other side of a gap.
+    ["01", { x: 1, y: 0.7 }, { x: 4.2, y: 0.7 }],
+  ];
+  for (const [map, from, to] of routes) {
+    it(`no mapa ${map} vai de (${from.x}, ${from.y}) ate o boss em (${to.x}, ${to.y})`, async () => {
+      const result = await runTower(oneBossTower(map, from, to));
+
+      assert.equal(result.outcome, RunOutcome.Victory);
+    });
+  }
+
+  it("espera a passagem automatica sem andar ate o portal anunciado", async () => {
+    const floor = oneBossFloor({ x: 1, y: 0.3 }, { x: 1.4, y: 0.3 });
+    const tower = createTower({ floors: [floor, floor] });
+
+    const result = await runTower(tower);
+
+    assert.equal(result.outcome, RunOutcome.Victory);
+    assert.deepEqual(tower.clearedFloors, [0, 1]);
+    assert.deepEqual(tower.pressedAfterBoss, []);
+  });
+
+  // Lisnar's Prayer revives through a key press, so a dead character gets none.
+  for (const diesAfterMs of [500, 30_000]) {
+    it(`morte aos ${diesAfterMs}ms e derrota e nenhuma tecla e apertada`, async () => {
+      const unreachable: Floor = {
+        platforms: MAP_01,
+        spawn: { x: 0.25, y: 0.3 },
+        foes: [{ id: 866, x: 4, y: 0.3, maxHp: 187_005 }],
+      };
+      const floor: Floor = {
+        ...unreachable,
+        foes: [
+          ...unreachable.foes,
+          // A boss that never shows up keeps the floor from ending.
+          { id: 866, x: -9, y: 0.3, maxHp: 1, isBoss: true },
+        ],
+      };
+      const tower = createTower({ floors: [floor], diesAfterMs });
+
+      const result = await runTower(tower);
+
+      assert.equal(result.outcome, RunOutcome.Defeat);
+      assert.deepEqual(tower.pressedAfterDeath, []);
+      assert.deepEqual([...tower.held], []);
+    });
+  }
+
+  it("nunca ataca a pedra amaldicoada, mesmo com mais HP que o boss e no caminho", async () => {
+    const tower = oneBossTower("01", { x: 2.1, y: 0.3 }, { x: 0.5, y: 0.3 });
+
+    const result = await runTower(tower);
+
+    assert.equal(result.outcome, RunOutcome.Victory);
+    assert.deepEqual([...new Set(tower.hitIds)], [866]);
+  });
+});
