@@ -69,6 +69,8 @@ export interface UserSettings {
   readonly infinite: boolean;
   readonly stopOnFailure: boolean;
   readonly tutorialSeen: boolean;
+  readonly audioVolume: number;
+  readonly audioMuted: boolean;
 }
 
 export interface SkillBinding {
@@ -127,6 +129,7 @@ export interface WorkflowExecutionContext {
   readonly character: Character;
   readonly difficulty: DifficultyPreset;
   readonly isAborted: () => boolean;
+  readonly isPreMatchInterrupted?: () => boolean;
 }
 
 export interface SingleRunResult {

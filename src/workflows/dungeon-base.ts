@@ -1,17 +1,20 @@
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { CombatEngine } from "../core/combat-engine.js";
 import {
   BERKAS_CONSTANTS,
   DifficultyPreset,
   GAME_LOBBY_URL,
+  GCSCREEN_LOGICAL_SIZE,
   MAINTENANCE_CONSTANTS,
   ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY,
   VIEWPORT,
   WORKFLOW_SUPPORTS_MASTER,
+  type LogicalPoint,
   type WorkflowName,
 } from "../core/constants.js";
 import type { WorkflowExecutionContext } from "../core/domain.js";
 import type {
+  GameStateSnapshot,
   MonsterSnapshot,
   PlayerSnapshot,
   RoomSnapshot,
@@ -22,6 +25,39 @@ const SLOT_CLOSE_MAX_PASSES = 3;
 const SLOT_CLOSE_CONFIRM_TIMEOUT_MS = 1_200;
 const SLOT_CLOSE_POLL_INTERVAL_MS = 80;
 const SLOT_CLOSE_RETRY_DELAY_MS = 150;
+const DIFFICULTY_CHANGE_TIMEOUT_MS = 1_200;
+const DIFFICULTY_CHANGE_POLL_INTERVAL_MS = 60;
+const DIFFICULTY_MAX_ATTEMPTS = 3;
+const UNLOCK_NOTICE_PATTERN =
+  /unlock the next difficulty|desbloque\w*[^\n]{0,60}dificuldade/i;
+const ROOM_EXIT_TIMEOUT_MS = 5_000;
+const MATCH_FOCUS_POINT = { x: 640, y: 360 } as const;
+const MATCH_ENTRY_CONFIRM_TIMEOUT_MS = 3_000;
+
+export function isPreMatchStopped(ctx: WorkflowExecutionContext): boolean {
+  return ctx.isAborted() || Boolean(ctx.isPreMatchInterrupted?.());
+}
+
+export async function waitInterruptible(
+  page: Page,
+  totalMs: number,
+  shouldStop: () => boolean,
+  chunkMs = 80,
+): Promise<boolean> {
+  if (shouldStop()) {
+    return true;
+  }
+  let remaining = Math.max(0, totalMs);
+  while (remaining > 0) {
+    if (shouldStop()) {
+      return true;
+    }
+    const step = Math.min(chunkMs, remaining);
+    await page.waitForTimeout(step);
+    remaining -= step;
+  }
+  return shouldStop();
+}
 
 export async function clickLogicalPoint(
   page: Page,
@@ -52,8 +88,9 @@ export async function waitIfServerUpdating(
   ctx: WorkflowExecutionContext,
   label: string,
 ): Promise<boolean> {
-  const { page, sensor, isAborted } = ctx;
-  if (!(await sensor.isMaintenanceOrUpdateActive())) {
+  const { page, sensor } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
+  if (shouldStop() || !(await sensor.isMaintenanceOrUpdateActive())) {
     return false;
   }
 
@@ -65,10 +102,9 @@ export async function waitIfServerUpdating(
     console.log(
       `[${label}] Atualizacao detectada (timer do servidor: ${Math.ceil(countdownMs / 1_000)}s). Aguardando ${totalWaitSec}s e dando F5...`,
     );
-    const waitUntil =
-      Date.now() + countdownMs + MAINTENANCE_CONSTANTS.postCountdownBufferMs;
-    while (Date.now() < waitUntil && !isAborted()) {
-      await page.waitForTimeout(2_000);
+    const waitMs = countdownMs + MAINTENANCE_CONSTANTS.postCountdownBufferMs;
+    if (await waitInterruptible(page, waitMs, shouldStop, 500)) {
+      return true;
     }
   } else {
     console.log(
@@ -78,7 +114,7 @@ export async function waitIfServerUpdating(
 
   const deadline = Date.now() + MAINTENANCE_CONSTANTS.maxWaitMs;
 
-  while (Date.now() < deadline && !isAborted()) {
+  while (Date.now() < deadline && !shouldStop()) {
     sensor.clearServerUpdateFlag();
     console.log(`[${label}] Recarregando aba (F5) para verificar retorno do servidor...`);
     await page.reload({ waitUntil: "domcontentloaded" }).catch(async () => {
@@ -86,7 +122,9 @@ export async function waitIfServerUpdating(
         .goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" })
         .catch(() => {});
     });
-    await page.waitForTimeout(3_000);
+    if (await waitInterruptible(page, 3_000, shouldStop, 250)) {
+      return true;
+    }
 
     const stillUpdating = await sensor.isMaintenanceOrUpdateActive();
     if (!stillUpdating) {
@@ -103,7 +141,9 @@ export async function waitIfServerUpdating(
             MAINTENANCE_CONSTANTS.reloadEveryMs,
           )
         : MAINTENANCE_CONSTANTS.reloadEveryMs;
-    await page.waitForTimeout(sleepMs);
+    if (await waitInterruptible(page, sleepMs, shouldStop, 250)) {
+      return true;
+    }
   }
 
   return true;
@@ -132,9 +172,10 @@ export async function ensureRoomCharacter(
   ctx: WorkflowExecutionContext,
   label: string,
 ): Promise<void> {
-  const { page, sensor, character, isAborted } = ctx;
+  const { page, sensor, character } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
   const current = sensor.getSnapshot().room?.currentChar;
-  if (current === character.id || isAborted()) {
+  if (current === character.id || shouldStop()) {
     return;
   }
 
@@ -147,7 +188,9 @@ export async function ensureRoomCharacter(
     BERKAS_CONSTANTS.roomCharSwitchPoint.x,
     BERKAS_CONSTANTS.roomCharSwitchPoint.y,
   ).catch(() => {});
-  await page.waitForTimeout(600);
+  if (await waitInterruptible(page, 600, shouldStop)) {
+    return;
+  }
 
   const charOption = page
     .locator("button, div", {
@@ -155,17 +198,22 @@ export async function ensureRoomCharacter(
     })
     .first();
   if (await charOption.isVisible().catch(() => false)) {
+    if (shouldStop()) {
+      return;
+    }
     await charOption.click().catch(() => {});
-    await page.waitForTimeout(500);
+    if (await waitInterruptible(page, 500, shouldStop)) {
+      return;
+    }
   }
 
   const switched = await sensor.waitFor(
     (snap) => snap.room?.currentChar === character.id,
     5_000,
-    isAborted,
+    shouldStop,
     200,
   );
-  if (switched) {
+  if (switched || shouldStop()) {
     return;
   }
 
@@ -175,11 +223,11 @@ export async function ensureRoomCharacter(
   const ready = await sensor.waitFor(
     (snap) => snap.room?.currentChar === character.id,
     ROOM_WAIT_TIMEOUT_MS,
-    isAborted,
+    shouldStop,
     250,
   );
   if (!ready) {
-    if (isAborted()) {
+    if (shouldStop()) {
       return;
     }
     throw new Error(
@@ -188,24 +236,67 @@ export async function ensureRoomCharacter(
   }
 }
 
+async function leaveCurrentRoom(
+  ctx: WorkflowExecutionContext,
+  dungeonKey: string,
+  label: string,
+): Promise<void> {
+  const { page, sensor } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
+  console.log(`[${label}] Sala atual e de outra dungeon. Voltando ao lobby...`);
+
+  const exitBtn = page.locator('div[data-name="btn_exit"]').first();
+  if (await exitBtn.isVisible().catch(() => false)) {
+    await exitBtn.click().catch(() => {});
+    await sensor.waitFor(
+      (snap) => !snap.room || snap.room.dungeon === dungeonKey,
+      ROOM_EXIT_TIMEOUT_MS,
+      shouldStop,
+    );
+  } else {
+    await page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
+  }
+  sensor.clearRoomState();
+}
+
 export async function prepareDungeonRoom(
   ctx: WorkflowExecutionContext,
   dungeonKey: string,
   label: string,
   rowTextPattern: RegExp,
 ): Promise<void> {
-  const { page, sensor, character, isAborted } = ctx;
+  const { page, sensor, character } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
+
+  if (shouldStop()) {
+    return;
+  }
 
   if (!sensor.getSnapshot().isInLobby) {
     sensor.resetMatchState();
     await page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
+    if (shouldStop()) {
+      return;
+    }
+  }
+
+  await sensor.syncExistingState();
+  const currentDungeon = sensor.getSnapshot().room?.dungeon;
+  if (currentDungeon && currentDungeon !== dungeonKey && !shouldStop()) {
+    await leaveCurrentRoom(ctx, dungeonKey, label);
+  }
+  if (shouldStop()) {
+    return;
   }
 
   const alreadyInRoom = await sensor.waitFor(
     (snap) => snap.isInLobby && snap.room?.dungeon === dungeonKey,
     4_000,
-    isAborted,
+    shouldStop,
   );
+  if (shouldStop()) {
+    return;
+  }
   if (alreadyInRoom) {
     await ensureRoomCharacter(ctx, label);
     return;
@@ -213,20 +304,35 @@ export async function prepareDungeonRoom(
 
   const playBtn = page.locator("div.gw.btn", { hasText: "PLAY" }).first();
   if (await playBtn.isVisible().catch(() => false)) {
+    if (shouldStop()) {
+      return;
+    }
     await playBtn.click().catch(() => {});
-    await page.waitForTimeout(1_200);
+    if (await waitInterruptible(page, 1_200, shouldStop)) {
+      return;
+    }
   }
 
   const charBtn = page
     .locator("button.gchar", { hasText: character.displayName })
     .first();
   if (await charBtn.isVisible().catch(() => false)) {
+    if (shouldStop()) {
+      return;
+    }
     await charBtn.click().catch(() => {});
-    await page.waitForTimeout(400);
+    if (await waitInterruptible(page, 400, shouldStop)) {
+      return;
+    }
     const doneBtn = page.locator("div.gw.btn", { hasText: "Done" }).first();
     if (await doneBtn.isVisible().catch(() => false)) {
+      if (shouldStop()) {
+        return;
+      }
       await doneBtn.click().catch(() => {});
-      await page.waitForTimeout(1_200);
+      if (await waitInterruptible(page, 1_200, shouldStop)) {
+        return;
+      }
     }
   }
 
@@ -234,15 +340,29 @@ export async function prepareDungeonRoom(
     .locator("div.gspecial-row", { hasText: rowTextPattern })
     .first();
   if (await dungeonRow.isVisible().catch(() => false)) {
+    if (shouldStop()) {
+      return;
+    }
     await dungeonRow.click().catch(() => {});
-    await page.waitForTimeout(800);
+    if (await waitInterruptible(page, 800, shouldStop)) {
+      return;
+    }
     const createBtn = page
       .locator("div.gw.btn", { hasText: "Create room" })
       .first();
     if (await createBtn.isVisible().catch(() => false)) {
+      if (shouldStop()) {
+        return;
+      }
       await createBtn.click().catch(() => {});
-      await page.waitForTimeout(1_200);
+      if (await waitInterruptible(page, 1_200, shouldStop)) {
+        return;
+      }
     }
+  }
+
+  if (shouldStop()) {
+    return;
   }
 
   if (sensor.getSnapshot().room?.dungeon !== dungeonKey) {
@@ -254,11 +374,11 @@ export async function prepareDungeonRoom(
   const readyInRoom = await sensor.waitFor(
     (snap) => snap.isInLobby && snap.room?.dungeon === dungeonKey,
     ROOM_WAIT_TIMEOUT_MS,
-    isAborted,
+    shouldStop,
     250,
   );
   if (!readyInRoom) {
-    if (isAborted()) {
+    if (shouldStop()) {
       return;
     }
     throw new Error(
@@ -266,10 +386,27 @@ export async function prepareDungeonRoom(
     );
   }
 
+  if (shouldStop()) {
+    return;
+  }
   await ensureRoomCharacter(ctx, label);
 }
 
 type FixedDifficultyKey = keyof typeof BERKAS_CONSTANTS.difficultyButtons;
+
+type DomDifficultyClickResult = "clicked" | "disabled" | "not-found";
+type DifficultySelectionResult = "selected" | "disabled" | "aborted";
+
+const DIFFICULTY_DOM_SPEC: Record<
+  FixedDifficultyKey,
+  { readonly outerName: string; readonly innerName: string }
+> = {
+  normal: { outerName: "0", innerName: "CLASSIC" },
+  hard: { outerName: "1", innerName: "CLASSIC" },
+  "very-hard": { outerName: "2", innerName: "CLASSIC" },
+  heroic: { outerName: "3", innerName: "CHAMPION" },
+  master: { outerName: "3", innerName: "MASTER" },
+};
 
 const PROGRESSION_DESC_TO_MASTER: readonly FixedDifficultyKey[] = [
   "master",
@@ -286,21 +423,220 @@ const PROGRESSION_DESC_TO_HEROIC: readonly FixedDifficultyKey[] = [
   "normal",
 ];
 
+async function clickGameScreenPoint(
+  page: Page,
+  gcscreenX: number,
+  gcscreenY: number,
+  fallbackViewportPoint: LogicalPoint,
+): Promise<void> {
+  const rect = await page
+    .evaluate(() => {
+      const surface =
+        document.querySelector(".gcscreen") ?? document.querySelector("canvas");
+      if (!surface) {
+        return null;
+      }
+      const box = surface.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) {
+        return null;
+      }
+      return {
+        left: box.left,
+        top: box.top,
+        width: box.width,
+        height: box.height,
+      };
+    })
+    .catch(() => null);
+
+  if (!rect) {
+    await clickLogicalPoint(
+      page,
+      fallbackViewportPoint.x,
+      fallbackViewportPoint.y,
+    );
+    return;
+  }
+
+  const u = gcscreenX / GCSCREEN_LOGICAL_SIZE.width;
+  const v = gcscreenY / GCSCREEN_LOGICAL_SIZE.height;
+  await page.mouse.click(rect.left + u * rect.width, rect.top + v * rect.height);
+}
+
+async function isDifficultyControlLocked(target: Locator): Promise<boolean> {
+  const ariaDisabled = await target
+    .getAttribute("aria-disabled")
+    .catch(() => null);
+  if (ariaDisabled === "true") {
+    return true;
+  }
+
+  const className = await target.getAttribute("class").catch(() => null);
+  if (className && /\blocked\b/.test(className)) {
+    return true;
+  }
+
+  const ancestorOrSelfLocked = await target
+    .evaluate((el) => {
+      const group = el.closest('div[data-name="group_difficulty_button_3"]');
+      let cur: Element | null = el;
+      while (cur && cur !== group) {
+        if (
+          cur.getAttribute("aria-disabled") === "true" ||
+          cur.classList.contains("locked")
+        ) {
+          return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    })
+    .catch(() => false);
+  if (ancestorOrSelfLocked) {
+    return true;
+  }
+
+  const closeGroup = target.locator('div[data-name="close_group"]').first();
+  if (await closeGroup.isVisible().catch(() => false)) {
+    return true;
+  }
+
+  return false;
+}
+
+async function tryClickDifficultyDom(
+  page: Page,
+  key: FixedDifficultyKey,
+): Promise<DomDifficultyClickResult> {
+  const spec = DIFFICULTY_DOM_SPEC[key];
+  const selectors = [
+    `div[data-name="room_scene_s6"] div[data-name="dungeon_panel"] div[data-name="group_difficulty_button_3"] > div[data-name="${spec.outerName}"] > div[data-name="${spec.innerName}"]`,
+    `div[data-name="room_scene_s6"] div[data-name="group_difficulty_button_3"] > div[data-name="${spec.outerName}"] > div[data-name="${spec.innerName}"]`,
+    `div[data-name="dungeon_panel"] div[data-name="group_difficulty_button_3"] > div[data-name="${spec.outerName}"] > div[data-name="${spec.innerName}"]`,
+  ];
+
+  for (const selector of selectors) {
+    const candidates = page.locator(selector);
+    const count = await candidates.count().catch(() => 0);
+    for (let i = 0; i < count; i += 1) {
+      const target = candidates.nth(i);
+      if (!(await target.isVisible().catch(() => false))) {
+        continue;
+      }
+      if (await isDifficultyControlLocked(target)) {
+        return "disabled";
+      }
+      try {
+        await target.click({ timeout: 1_500 });
+        return "clicked";
+      } catch {
+        return "not-found";
+      }
+    }
+  }
+
+  return "not-found";
+}
+
+async function waitForDifficultyChange(
+  ctx: WorkflowExecutionContext,
+  targetDif: number,
+  timeoutMs = DIFFICULTY_CHANGE_TIMEOUT_MS,
+  pollIntervalMs = DIFFICULTY_CHANGE_POLL_INTERVAL_MS,
+): Promise<boolean> {
+  return ctx.sensor.waitFor(
+    (snap) => (snap.room?.dif ?? -1) === targetDif,
+    timeoutMs,
+    () => isPreMatchStopped(ctx),
+    pollIntervalMs,
+  );
+}
+
+async function selectSingleDifficulty(
+  ctx: WorkflowExecutionContext,
+  key: FixedDifficultyKey,
+  options: ConfigureRoomOptions = {},
+): Promise<DifficultySelectionResult> {
+  const { page } = ctx;
+  const target = BERKAS_CONSTANTS.difficultyButtons[key];
+  const timeoutMs =
+    options.difficultyConfirmTimeoutMs ?? DIFFICULTY_CHANGE_TIMEOUT_MS;
+  const pollIntervalMs =
+    options.difficultyPollIntervalMs ?? DIFFICULTY_CHANGE_POLL_INTERVAL_MS;
+
+  // Only the game may declare a difficulty locked (disabled control or unlock
+  // notice). A missed or slow click is retried and never downgrades.
+  for (let attempt = 1; attempt <= DIFFICULTY_MAX_ATTEMPTS; attempt += 1) {
+    if (isPreMatchStopped(ctx)) {
+      return "aborted";
+    }
+    await dismissNoticeModalIfPresent(ctx);
+
+    const domResult = await tryClickDifficultyDom(page, key);
+    if (domResult === "disabled") {
+      return "disabled";
+    }
+    if (domResult === "not-found") {
+      await clickGameScreenPoint(
+        page,
+        target.gcscreenX,
+        target.gcscreenY,
+        target,
+      ).catch(() => {});
+    }
+
+    if (await waitForDifficultyChange(ctx, target.dif, timeoutMs, pollIntervalMs)) {
+      return "selected";
+    }
+    if (isPreMatchStopped(ctx)) {
+      return "aborted";
+    }
+    if (await dismissUnlockNoticeIfPresent(ctx)) {
+      return "disabled";
+    }
+  }
+
+  if (isPreMatchStopped(ctx)) {
+    return "aborted";
+  }
+  throw new Error(
+    `Selecao da dificuldade "${key}" nao confirmada apos ${DIFFICULTY_MAX_ATTEMPTS} tentativas.`,
+  );
+}
+
+function buildFallbackOrderFrom(
+  difficulty: FixedDifficultyKey,
+): readonly FixedDifficultyKey[] {
+  const startIndex = PROGRESSION_DESC_TO_MASTER.indexOf(difficulty);
+  if (startIndex < 0) {
+    return PROGRESSION_DESC_TO_HEROIC;
+  }
+  return PROGRESSION_DESC_TO_MASTER.slice(startIndex + 1);
+}
+
 async function dismissNoticeModalIfPresent(
   ctx: WorkflowExecutionContext,
-  forceKeyDismiss = false,
 ): Promise<boolean> {
   const { page } = ctx;
-  const confirmBtn = page
-    .locator("button, div.gw, [role='button']", {
-      hasText: /Confirm|Confirmar|OK/i,
-    })
-    .last();
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
+  if (shouldStop()) {
+    return false;
+  }
 
-  if (await confirmBtn.isVisible().catch(() => false)) {
-    await confirmBtn.click().catch(() => {});
-    await page.waitForTimeout(280);
-    return true;
+  const confirmButtons = page.locator("button, div.gw, [role='button']", {
+    hasText: /Confirm|Confirmar|OK/i,
+  });
+  const confirmCount = await confirmButtons.count().catch(() => 0);
+  for (let i = confirmCount - 1; i >= 0; i -= 1) {
+    const confirmBtn = confirmButtons.nth(i);
+    if (await confirmBtn.isVisible().catch(() => false)) {
+      if (shouldStop()) {
+        return false;
+      }
+      await confirmBtn.click().catch(() => {});
+      await waitInterruptible(page, 280, shouldStop);
+      return true;
+    }
   }
 
   const hasNoticeText = await page
@@ -311,31 +647,57 @@ async function dismissNoticeModalIfPresent(
     )
     .catch(() => false);
 
-  if (hasNoticeText || forceKeyDismiss) {
+  if (hasNoticeText && !shouldStop()) {
     await page.keyboard.press("Enter").catch(() => {});
-    await page.waitForTimeout(180);
+    if (await waitInterruptible(page, 180, shouldStop)) {
+      return hasNoticeText;
+    }
     await page.keyboard.press("Escape").catch(() => {});
-    await page.waitForTimeout(220);
+    await waitInterruptible(page, 220, shouldStop);
     return hasNoticeText;
   }
 
   return false;
 }
 
+// A generic "OK" button or "notice" text is not proof of a locked difficulty;
+// only the game's unlock notice may trigger a downgrade.
+async function dismissUnlockNoticeIfPresent(
+  ctx: WorkflowExecutionContext,
+): Promise<boolean> {
+  const hasUnlockNotice = await ctx.page
+    .evaluate(
+      (source) =>
+        new RegExp(source, "i").test(document.body?.innerText ?? ""),
+      UNLOCK_NOTICE_PATTERN.source,
+    )
+    .catch(() => false);
+  if (!hasUnlockNotice) {
+    return false;
+  }
+  await dismissNoticeModalIfPresent(ctx);
+  return true;
+}
+
 async function selectProgressiveDifficulty(
   ctx: WorkflowExecutionContext,
   label: string,
   candidates: readonly FixedDifficultyKey[],
+  options: ConfigureRoomOptions = {},
 ): Promise<void> {
-  const { page, sensor, isAborted } = ctx;
-  const maxDesiredDif =
-    BERKAS_CONSTANTS.difficultyButtons[candidates[0] ?? "heroic"].dif;
+  const { sensor } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
+  if (candidates.length === 0) {
+    return;
+  }
+  const firstCandidate = candidates[0] ?? "heroic";
+  const maxDesiredDif = BERKAS_CONSTANTS.difficultyButtons[firstCandidate].dif;
   if ((sensor.getSnapshot().room?.dif ?? 0) === maxDesiredDif) {
     return;
   }
 
   for (const key of candidates) {
-    if (isAborted()) {
+    if (shouldStop()) {
       return;
     }
     const target = BERKAS_CONSTANTS.difficultyButtons[key];
@@ -344,18 +706,13 @@ async function selectProgressiveDifficulty(
       return;
     }
 
-    await dismissNoticeModalIfPresent(ctx);
-    await clickLogicalPoint(page, target.x, target.y).catch(() => {});
-    await page.waitForTimeout(400);
-
-    if ((sensor.getSnapshot().room?.dif ?? -1) === target.dif) {
+    const result = await selectSingleDifficulty(ctx, key, options);
+    if (result === "selected") {
       console.log(
         `[${label}] Progressao automatica: selecionada maior dificuldade liberada ("${key}").`,
       );
       return;
     }
-
-    await dismissNoticeModalIfPresent(ctx, true);
   }
 }
 
@@ -452,7 +809,7 @@ async function waitForSlotClosure(
       );
     },
     confirmTimeoutMs,
-    ctx.isAborted,
+    () => isPreMatchStopped(ctx),
     pollIntervalMs,
   );
 }
@@ -462,7 +819,8 @@ export async function closeExtraRoomSlots(
   label: string,
   options: CloseRoomSlotsOptions = {},
 ): Promise<boolean> {
-  const { page, sensor, isAborted } = ctx;
+  const { page, sensor } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
   const maxPasses = options.maxPasses ?? SLOT_CLOSE_MAX_PASSES;
   const confirmTimeoutMs =
     options.confirmTimeoutMs ?? SLOT_CLOSE_CONFIRM_TIMEOUT_MS;
@@ -470,7 +828,7 @@ export async function closeExtraRoomSlots(
   const retryDelayMs = options.retryDelayMs ?? SLOT_CLOSE_RETRY_DELAY_MS;
 
   const initialRoom = sensor.getSnapshot().room;
-  if (!initialRoom || isAborted() || !hasExtraOpenSlots(initialRoom)) {
+  if (!initialRoom || shouldStop() || !hasExtraOpenSlots(initialRoom)) {
     return true;
   }
 
@@ -480,14 +838,14 @@ export async function closeExtraRoomSlots(
 
   for (let pass = 1; pass <= maxPasses; pass += 1) {
     const passRoom = sensor.getSnapshot().room;
-    if (!passRoom || isAborted() || !hasExtraOpenSlots(passRoom)) {
+    if (!passRoom || shouldStop() || !hasExtraOpenSlots(passRoom)) {
       return true;
     }
 
     const targetSlots = getOpenEmptyRoomSlots(passRoom);
     for (const slotIndex of targetSlots) {
       const currentRoom = sensor.getSnapshot().room;
-      if (!currentRoom || isAborted() || !hasExtraOpenSlots(currentRoom)) {
+      if (!currentRoom || shouldStop() || !hasExtraOpenSlots(currentRoom)) {
         return true;
       }
       if (
@@ -518,7 +876,7 @@ export async function closeExtraRoomSlots(
       const shouldTryCoordinateFallback =
         !confirmed && (!clickedDom || pass === maxPasses);
 
-      if (shouldTryCoordinateFallback && !isAborted()) {
+      if (shouldTryCoordinateFallback && !shouldStop()) {
         const latestRoom = sensor.getSnapshot().room;
         if (
           latestRoom &&
@@ -548,17 +906,19 @@ export async function closeExtraRoomSlots(
     }
 
     const afterPassRoom = sensor.getSnapshot().room;
-    if (!afterPassRoom || isAborted() || !hasExtraOpenSlots(afterPassRoom)) {
+    if (!afterPassRoom || shouldStop() || !hasExtraOpenSlots(afterPassRoom)) {
       return true;
     }
 
     if (pass < maxPasses && retryDelayMs > 0) {
-      await page.waitForTimeout(retryDelayMs);
+      if (await waitInterruptible(page, retryDelayMs, shouldStop)) {
+        return true;
+      }
     }
   }
 
   const finalRoom = sensor.getSnapshot().room;
-  if (finalRoom && hasExtraOpenSlots(finalRoom) && !isAborted()) {
+  if (finalRoom && hasExtraOpenSlots(finalRoom) && !shouldStop()) {
     console.warn(
       `[${label}] Aviso: ainda restam slots abertos na sala (max=${finalRoom.max}, fechados=[${finalRoom.closed.join(",")}]). Iniciando partida mesmo assim.`,
     );
@@ -568,49 +928,68 @@ export async function closeExtraRoomSlots(
   return true;
 }
 
+export interface ConfigureRoomOptions {
+  readonly difficultyConfirmTimeoutMs?: number;
+  readonly difficultyPollIntervalMs?: number;
+}
+
 export async function configureRoomBeforeStart(
   ctx: WorkflowExecutionContext,
   label: string,
   workflowName?: WorkflowName,
+  options: ConfigureRoomOptions = {},
 ): Promise<void> {
-  const { page, sensor, isAborted } = ctx;
+  const { sensor } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
   const difficulty = workflowName
     ? normalizeDifficultyForWorkflow(ctx.difficulty, workflowName)
     : ctx.difficulty;
   const room = sensor.getSnapshot().room;
-  if (!room || isAborted()) {
+  if (!room || shouldStop()) {
     return;
   }
 
   await closeExtraRoomSlots(ctx, label);
+  if (shouldStop()) {
+    return;
+  }
 
   if (difficulty === DifficultyPreset.AutoMaster) {
-    await selectProgressiveDifficulty(ctx, label, PROGRESSION_DESC_TO_MASTER);
+    await selectProgressiveDifficulty(
+      ctx,
+      label,
+      PROGRESSION_DESC_TO_MASTER,
+      options,
+    );
     return;
   }
 
   if (difficulty === DifficultyPreset.AutoHeroic) {
-    await selectProgressiveDifficulty(ctx, label, PROGRESSION_DESC_TO_HEROIC);
+    await selectProgressiveDifficulty(
+      ctx,
+      label,
+      PROGRESSION_DESC_TO_HEROIC,
+      options,
+    );
     return;
   }
 
   const targetDiff = BERKAS_CONSTANTS.difficultyButtons[difficulty];
   const currentDif = sensor.getSnapshot().room?.dif;
-  if (currentDif !== targetDiff.dif && !isAborted()) {
+  if (currentDif !== targetDiff.dif && !shouldStop()) {
     console.log(`[${label}] Selecionando dificuldade "${difficulty}"...`);
-    await clickLogicalPoint(page, targetDiff.x, targetDiff.y).catch(() => {});
-    await page.waitForTimeout(450);
+    const result = await selectSingleDifficulty(ctx, difficulty, options);
 
-    if ((sensor.getSnapshot().room?.dif ?? -1) !== targetDiff.dif) {
-      await dismissNoticeModalIfPresent(ctx, true);
+    if (result === "disabled") {
       console.log(
-        `[${label}] Dificuldade "${difficulty}" nao liberada para este boneco! Ativando progressao automatica...`,
+        `[${label}] Dificuldade "${difficulty}" nao liberada para este Character! Ativando progressao automatica...`,
       );
-      const fallbackOrder =
-        difficulty === DifficultyPreset.Master
-          ? PROGRESSION_DESC_TO_MASTER
-          : PROGRESSION_DESC_TO_HEROIC;
-      await selectProgressiveDifficulty(ctx, label, fallbackOrder);
+      await selectProgressiveDifficulty(
+        ctx,
+        label,
+        buildFallbackOrderFrom(difficulty),
+        options,
+      );
     }
   }
 }
@@ -645,38 +1024,96 @@ async function clickStartCoverButton(
 export async function startMatchFromRoom(
   ctx: WorkflowExecutionContext,
   label: string,
-): Promise<void> {
+): Promise<boolean> {
   const { page, sensor, isAborted } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
+
+  if (shouldStop()) {
+    return false;
+  }
 
   await waitIfServerUpdating(ctx, label);
+  if (shouldStop()) {
+    return false;
+  }
+
   await dismissNoticeModalIfPresent(ctx);
-  await page.waitForTimeout(600);
+  if (await waitInterruptible(page, 600, shouldStop)) {
+    return false;
+  }
+
+  if (shouldStop()) {
+    return false;
+  }
   await clickStartCoverButton(ctx);
 
-  const enteredViaClick = await sensor.waitFor(
-    (snap) => snap.isInMatch,
-    3_000,
-    isAborted,
-  );
+  // Once a start command is sent the match may already be loading, so a pause
+  // is only honored if the game does not enter it within the confirm window.
+  const confirmMatchEntry = (): Promise<boolean> =>
+    sensor.waitFor(
+      (snap) => snap.isInMatch,
+      MATCH_ENTRY_CONFIRM_TIMEOUT_MS,
+      isAborted,
+    );
 
-  if (!enteredViaClick && !isAborted()) {
+  if (!(await confirmMatchEntry())) {
+    if (shouldStop()) {
+      return false;
+    }
     await page.keyboard.press(BERKAS_CONSTANTS.startMatchKey);
+    await confirmMatchEntry();
   }
 
   const loaded = await sensor.waitFor(
     (snap) => snap.isInMatch && snap.stage !== null && snap.player !== null,
     BERKAS_CONSTANTS.matchStartTimeoutMs,
-    isAborted,
+    () => isAborted() || (!sensor.getSnapshot().isInMatch && shouldStop()),
   );
 
   if (!loaded) {
-    if (isAborted()) {
-      return;
+    if (isAborted() || (!sensor.getSnapshot().isInMatch && shouldStop())) {
+      return false;
     }
     throw new Error(`A partida de ${label} nao iniciou a tempo.`);
   }
 
-  await clickLogicalPoint(page, 640, 360).catch(() => {});
+  await focusMatchCanvas(page);
+  return true;
+}
+
+async function focusMatchCanvas(page: Page): Promise<void> {
+  await clickLogicalPoint(page, MATCH_FOCUS_POINT.x, MATCH_FOCUS_POINT.y).catch(
+    () => {},
+  );
+}
+
+export function isMatchInProgress(snapshot: GameStateSnapshot): boolean {
+  return snapshot.isInMatch && !snapshot.won && !snapshot.finishedApiSeen;
+}
+
+/**
+ * Takes over a running match or starts one from the room. Returns false when a
+ * session command interrupted it before the match began.
+ */
+export async function prepareAndStartMatchIfNeeded(
+  ctx: WorkflowExecutionContext,
+  label: string,
+  workflowName: WorkflowName,
+): Promise<boolean> {
+  const { page, sensor } = ctx;
+  if (isMatchInProgress(sensor.getSnapshot())) {
+    console.log(`[${label}] Partida em andamento: assumindo o combate...`);
+    await focusMatchCanvas(page);
+    return true;
+  }
+
+  sensor.resetMatchState();
+  await configureRoomBeforeStart(ctx, label, workflowName);
+  if (!sensor.getSnapshot().isInMatch && isPreMatchStopped(ctx)) {
+    return false;
+  }
+  console.log(`[${label}] Iniciando partida na sala...`);
+  return startMatchFromRoom(ctx, label);
 }
 
 export async function collectChestAndReturnToRoom(

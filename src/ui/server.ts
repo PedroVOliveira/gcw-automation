@@ -22,6 +22,7 @@ import {
   type Keybindings,
   type Workflow,
 } from "../core/domain.js";
+import { buildSetGameAudioScript } from "../core/game-audio.js";
 import { StateSensor } from "../core/state-sensor.js";
 import {
   DEFAULT_USER_SETTINGS,
@@ -93,6 +94,8 @@ export interface UiServerOptions {
   readonly isPackaged?: boolean;
   readonly onStartRecording?: (body: RecordRequestBody) => Promise<void>;
   readonly openBrowserSession?: () => Promise<PersistentGameSession>;
+  /** Runs before Playwright connects to the game browser. */
+  readonly beforeBrowserConnect?: () => Promise<void>;
   readonly workflowOverride?: Workflow;
   readonly runAutomation?: (
     request: UiAutomationRequest,
@@ -262,6 +265,14 @@ async function listArtifacts(): Promise<
   }
 }
 
+function hasAudioPatch(body: unknown): boolean {
+  return (
+    body !== null &&
+    typeof body === "object" &&
+    ("audioVolume" in body || "audioMuted" in body)
+  );
+}
+
 export function createUiApp(options: UiServerOptions = {}): UiApp {
   const sseClients = new Set<ServerResponse>();
   let mode: ControllerMode = "idle";
@@ -272,8 +283,18 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   let activeConfig: UiAutomationRequest | null = null;
   let pendingConfig: UiAutomationRequest | null = null;
   let activeSessionIsEmbedded = false;
+  let activeSensor: StateSensor | null = null;
+  let externalGamePage: Page | null = null;
+  let executionPhase: "idle" | "preparing" | "in-run" = "idle";
   const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
+
+  const isCurrentlyInMatch = (): boolean => {
+    if (activeSensor && typeof activeSensor.getSnapshot === "function") {
+      return Boolean(activeSensor.getSnapshot().isInMatch);
+    }
+    return executionPhase === "in-run";
+  };
 
   const broadcast = (payload: Record<string, unknown>): void => {
     const frame = `data: ${JSON.stringify(payload)}\n\n`;
@@ -283,9 +304,22 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   };
   consoleBroadcasters.add(broadcast);
 
+  const buildStatusPayload = (
+    targetMode: ControllerMode = mode,
+  ): Record<string, unknown> => ({
+    kind: "status",
+    mode: targetMode,
+    activeConfig: activeConfig
+      ? {
+          workflow: activeConfig.workflow,
+          characterId: activeConfig.characterId,
+        }
+      : null,
+  });
+
   const setMode = (nextMode: ControllerMode): void => {
     mode = nextMode;
-    broadcast({ kind: "status", mode });
+    broadcast(buildStatusPayload(mode));
   };
 
   const resolvePauseWaiter = (action: RunBoundaryAction): void => {
@@ -335,15 +369,36 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     },
   };
 
-  const openBrowserSession = (): Promise<PersistentGameSession> =>
-    options.openBrowserSession
+  const openBrowserSession = async (): Promise<PersistentGameSession> => {
+    await options.beforeBrowserConnect?.();
+    return options.openBrowserSession
       ? options.openBrowserSession()
       : openGameBrowserSession();
+  };
 
   const resolveRecordingsDir = (): { readonly recordingsDir?: string } =>
     options.dataDir !== undefined
       ? { recordingsDir: path.join(options.dataDir, "recordings") }
       : {};
+
+  // The embedded view gets its audio from the Electron main process; only the
+  // external browser needs it applied through Playwright.
+  const applyAudioToExternalGame = async (): Promise<void> => {
+    const page = externalGamePage;
+    if (!page) {
+      return;
+    }
+    try {
+      const { audioVolume, audioMuted } = await loadUserSettings(options.dataDir);
+      const script = buildSetGameAudioScript(audioVolume, audioMuted);
+      // Init scripts run in order on each load, so the latest values win.
+      await page.addInitScript(script);
+      await page.evaluate(script);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`Nao foi possivel aplicar o audio do jogo: ${message}`);
+    }
+  };
 
   async function openDefaultSession(): Promise<AutomationBrowserSession> {
     const session = await openBrowserSession();
@@ -369,6 +424,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       ? await options.createSession(request, control)
       : await openDefaultSession();
     activeSessionIsEmbedded = Boolean(session.isEmbedded);
+    activeSensor = session.sensor;
+    externalGamePage = session.isEmbedded ? null : session.page;
+    await applyAudioToExternalGame();
 
     let autoRecorder: SessionRecorder | null = null;
     if (isDevMode && request.recordTelemetry) {
@@ -426,9 +484,18 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
             shouldStopAfterRun: control.shouldStopAfterRun,
             onRunBoundary: control.onRunBoundary,
             onEvent: control.emitProgress,
+            isPreMatchInterrupted: () =>
+              aborted ||
+              stopAfterRunRequested ||
+              pauseRequested ||
+              pendingConfig !== null,
+            onPhaseChange: (phase) => {
+              executionPhase = phase;
+            },
           },
         );
 
+        const previousCompletedRunsForTarget = completedRunsForTarget;
         completedRunsForTarget = summary.completedRuns;
 
         if (aborted || stopAfterRunRequested) {
@@ -464,6 +531,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           completedRunsForTarget = 0;
         }
 
+        activeConfig = nextRequest;
         broadcast({
           kind: "config",
           pending: false,
@@ -494,8 +562,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           console.log(
             `Aplicando ajustes de execucao (${nextRequest.workflow} · ${nextRequest.characterId}) sem retornar ao lobby...`,
           );
+          const ranCompletedRun =
+            summary.completedRuns > previousCompletedRunsForTarget;
           skipInitialPrepareRoom =
-            summary.defeats === 0 && summary.failures === 0;
+            ranCompletedRun && summary.defeats === 0 && summary.failures === 0;
         }
 
         currentRequest = nextRequest;
@@ -507,7 +577,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
         );
       }
+      activeSensor = null;
+      executionPhase = "idle";
       activeSessionIsEmbedded = false;
+      externalGamePage = null;
       await session.close().catch(() => {});
     }
   }
@@ -525,7 +598,15 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     pauseWaiter = null;
     activeConfig = request;
     pendingConfig = null;
+    executionPhase = "preparing";
     setMode("running");
+    broadcast({
+      kind: "config",
+      pending: false,
+      applied: true,
+      mode,
+      config: request,
+    });
 
     try {
       await runner(request, control);
@@ -538,6 +619,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       pauseRequested = false;
       activeConfig = null;
       pendingConfig = null;
+      activeSensor = null;
+      executionPhase = "idle";
       resolvePauseWaiter("stop");
       setMode("idle");
     }
@@ -680,6 +763,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
       try {
         const settings = await updateUserSettings(body, options.dataDir);
+        if (hasAudioPatch(body)) {
+          await applyAudioToExternalGame();
+        }
         sendJson(res, 200, { settings });
       } catch (error: unknown) {
         if (error instanceof UserSettingsValidationError) {
@@ -698,7 +784,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         Connection: "keep-alive",
       });
       sseClients.add(res);
-      res.write(`data: ${JSON.stringify({ kind: "status", mode })}\n\n`);
+      res.write(`data: ${JSON.stringify(buildStatusPayload(mode))}\n\n`);
       req.on("close", () => {
         sseClients.delete(res);
       });
@@ -786,7 +872,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       }
       pauseRequested = true;
       setMode("pausing");
-      console.log("Pausa agendada para o fim da run atual...");
+      console.log(
+        isCurrentlyInMatch()
+          ? "Pausa agendada para o fim da run atual..."
+          : "Pausa solicitada fora de partida. Pausando imediatamente...",
+      );
       sendJson(res, 200, { ok: true, mode });
       return;
     }
@@ -920,6 +1010,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         console.log(
           "Alteracoes de configuracao salvas. Clique em Retomar para aplicar.",
         );
+      } else if (!isCurrentlyInMatch()) {
+        console.log(
+          "Alteracoes de configuracao aplicadas imediatamente (fora de partida)...",
+        );
       } else {
         console.log(
           "Alteracoes de configuracao agendadas para a proxima run...",
@@ -962,7 +1056,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         stopAfterRunRequested = true;
         pauseRequested = false;
         setMode("stopping");
-        console.log("Parada graciosa agendada para o fim da run atual...");
+        console.log(
+          isCurrentlyInMatch()
+            ? "Parada graciosa agendada para o fim da run atual..."
+            : "Parada graciosa solicitada fora de partida. Encerrando imediatamente...",
+        );
         sendJson(res, 200, { ok: true, mode });
         return;
       }

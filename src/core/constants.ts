@@ -10,6 +10,11 @@ export const VIEWPORT = {
   height: 720,
 } as const;
 
+export const GCSCREEN_LOGICAL_SIZE = {
+  width: 1366,
+  height: 768,
+} as const;
+
 const BASE_DATA_DIR = process.env.GCW_DATA_DIR
   ? path.resolve(process.env.GCW_DATA_DIR)
   : process.cwd();
@@ -71,11 +76,11 @@ export const BERKAS_CONSTANTS = {
   defaultChestKey: "Digit2",
   roomCharSwitchPoint: { x: 454, y: 128 },
   difficultyButtons: {
-    normal: { x: 941, y: 329, dif: 0 },
-    hard: { x: 989, y: 329, dif: 1 },
-    "very-hard": { x: 1037, y: 329, dif: 2 },
-    heroic: { x: 1085, y: 329, dif: 3 },
-    master: { x: 1133, y: 329, dif: 4 },
+    normal: { x: 1004, y: 372, gcscreenX: 1071, gcscreenY: 397, dif: 0 },
+    hard: { x: 1054, y: 372, gcscreenX: 1125, gcscreenY: 397, dif: 1 },
+    "very-hard": { x: 1105, y: 372, gcscreenX: 1179, gcscreenY: 397, dif: 2 },
+    heroic: { x: 1155, y: 372, gcscreenX: 1233, gcscreenY: 397, dif: 3 },
+    master: { x: 1206, y: 372, gcscreenX: 1287, gcscreenY: 397, dif: 4 },
   },
 } as const;
 
@@ -97,6 +102,16 @@ export const DUNGEON_KEYS = {
   calnat: "cathal",
 } as const;
 
+export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
+  readonly [dungeonKey: string, pattern: RegExp]
+> = [
+  [DUNGEON_KEYS.berkas, /Berkas/i],
+  [DUNGEON_KEYS.altar, /Altar|Ruina|Ruin/i],
+  [DUNGEON_KEYS.furnace, /Fornalha|Furnace|Crucible/i],
+  [DUNGEON_KEYS.trialForest, /Floresta do Desafio|Trial Forest/i],
+  [DUNGEON_KEYS.calnat, /Calnat|Cathal|Explos/i],
+];
+
 export const CALNAT_CONSTANTS = {
   ignoredMonsterIds: new Set<number>([2104, 2105]),
 } as const;
@@ -113,6 +128,32 @@ export const ALTAR_CONSTANTS = {
   portalToleranceY: 0.22,
   bossStage: 4,
   bossMonsterId: 289,
+} as const;
+
+// Stage 0 randomly leads to stage 1, 2 or 3. Stages 2 and 3 have their own
+// portal and platforms (see /maps/ruinaltar_hero_0*/map.json in the game).
+export const ALTAR_BRANCH_ROUTES = {
+  stage2: {
+    portalX: 3.25,
+    // From each height, the spot that sits under the next platform up.
+    jumps: [
+      { belowY: 0.8, takeoffX: 2.875 },
+      { belowY: 1.15, takeoffX: 3.25 },
+    ],
+  },
+  stage3: {
+    portalX: 4.66,
+    topY: 1.2,
+    pitMinX: 1.9,
+    pitMaxX: 4.1,
+    pitTakeoffX: 3,
+    // Jump while walking right when about to cross a gap.
+    gapEdges: [
+      { fromX: 1.67, toX: 1.75 },
+      { fromX: 3.94, toX: 4.05 },
+    ],
+  },
+  takeoffToleranceX: 0.08,
 } as const;
 
 export const FURNACE_CONSTANTS = {
@@ -164,6 +205,7 @@ export enum RunOutcome {
   Defeat = "defeat",
   Failed = "failed",
   Aborted = "aborted",
+  PreMatchInterrupted = "pre-match-interrupted",
 }
 
 export enum RecordingEventType {

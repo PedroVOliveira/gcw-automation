@@ -355,6 +355,8 @@ describe("Packaged mode vs Dev mode (Ticket 03)", () => {
       } as unknown as Page;
 
       const sensor = {
+        syncExistingState: async () => {},
+        getSnapshot: () => ({ isInMatch: false }),
         isMaintenanceOrUpdateActive: async () => false,
       } as unknown as StateSensor;
 

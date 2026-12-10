@@ -13,10 +13,9 @@ import type {
 } from "../core/domain.js";
 import {
   collectChestAndReturnToRoom,
-  configureRoomBeforeStart,
+  prepareAndStartMatchIfNeeded,
   pickNearestMonster,
   prepareDungeonRoom,
-  startMatchFromRoom,
 } from "./dungeon-base.js";
 
 const LABEL = "Fornalha Infernal";
@@ -42,13 +41,21 @@ export class FurnaceWorkflow implements Workflow {
     const { page, sensor, character } = ctx;
     const combat = new CombatEngine(page, character.combatProfile, sensor);
 
-    sensor.resetMatchState();
     combat.resetCooldowns();
 
     try {
-      await configureRoomBeforeStart(ctx, LABEL);
-      console.log(`[${LABEL}] Iniciando partida na sala...`);
-      await startMatchFromRoom(ctx, LABEL);
+      const isInMatch = await prepareAndStartMatchIfNeeded(
+        ctx,
+        LABEL,
+        this.name,
+      );
+      if (!isInMatch) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log(`[${LABEL}] Limpando stages e portais ate o boss...`);
       const outcome = await this.runDungeonLoop(ctx, combat);
 

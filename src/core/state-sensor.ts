@@ -1,5 +1,6 @@
 import type { Page, Response, WebSocket } from "playwright";
 import {
+  DUNGEON_NAME_PATTERNS,
   GAME_API_PATHS,
   GAME_LOBBY_URL_FRAGMENT,
   GAME_MATCH_URL_FRAGMENT,
@@ -87,6 +88,103 @@ function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
+interface BridgeFrame {
+  readonly seq: number;
+  readonly payload: string;
+}
+
+interface BridgeSnapshot {
+  readonly bridgeId: string;
+  readonly latestRoomRaw: BridgeFrame | null;
+  readonly latestMatchFrames: Record<string, BridgeFrame>;
+  readonly frames: readonly BridgeFrame[];
+}
+
+interface DomRoomSlot {
+  readonly isClosed: boolean;
+  readonly isOpen: boolean;
+  readonly charName: string;
+}
+
+interface DomRoom {
+  readonly dungeonName: string;
+  readonly slots: readonly DomRoomSlot[];
+  readonly difficulty: { readonly outer: string; readonly inner: string } | null;
+}
+
+function isBridgeSnapshot(value: unknown): value is BridgeSnapshot {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "bridgeId" in value &&
+    "frames" in value
+  );
+}
+
+function isDomRoom(value: unknown): value is DomRoom {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    "dungeonName" in value &&
+    "slots" in value
+  );
+}
+
+function toDifficultyIndex(difficulty: DomRoom["difficulty"]): number {
+  if (!difficulty) {
+    return -1;
+  }
+  if (difficulty.inner === "MASTER") {
+    return 4;
+  }
+  return Number.parseInt(difficulty.outer, 10);
+}
+
+// Serialized into the page: no named inner functions, because tsx rewrites them
+// with a helper that does not exist there.
+function readDomRoom(): unknown {
+  const scene = document.querySelector('div[data-name="room_scene_s6"]');
+  if (!scene?.checkVisibility({ visibilityProperty: true })) {
+    return null;
+  }
+  const slots = Array.from(
+    scene.querySelectorAll('div[data-name^="user_slot"]:not([data-name*="panel"])'),
+  ).map((slot) => ({
+    isClosed: slot
+      .querySelector('div[data-name="close_mark"]')
+      ?.checkVisibility({ visibilityProperty: true }) === true,
+    isOpen: slot
+      .querySelector('div[data-name="open_mark"]')
+      ?.checkVisibility({ visibilityProperty: true }) === true,
+    charName:
+      slot.querySelector('div[data-name="char_name"]')?.textContent?.trim() ?? "",
+  }));
+  const group = scene.querySelector('div[data-name="group_difficulty_button_3"]');
+  const marked = Array.from(group?.querySelectorAll("[data-name]") ?? []).find(
+    (el) =>
+      /marcad|selected|active|checked/i.test(el.getAttribute("class") ?? "") ||
+      ["aria-checked", "aria-selected", "aria-pressed"].some(
+        (attr) => el.getAttribute(attr) === "true",
+      ),
+  );
+  let outer: Element | null = marked ?? null;
+  while (outer && outer.parentElement !== group) {
+    outer = outer.parentElement;
+  }
+  return {
+    dungeonName:
+      scene.querySelector('div[data-name="text_dungeon_name"]')?.textContent ?? "",
+    slots,
+    difficulty:
+      marked && outer
+        ? {
+            outer: outer.getAttribute("data-name") ?? "",
+            inner: marked.getAttribute("data-name") ?? "",
+          }
+        : null,
+  };
+}
+
 function parseWsMessages(payload: string | Buffer): RawWsMessage[] {
   if (Buffer.isBuffer(payload)) {
     return [];
@@ -125,6 +223,9 @@ export class StateSensor {
   private chestPickedApiSeen = false;
   private serverUpdateDetectedAt: number | null = null;
   private attached = false;
+  private cdpReady: Promise<void> = Promise.resolve();
+  private isCdpLive = false;
+  private hydratedBridgeId: string | null = null;
 
   constructor(page: Page) {
     this.page = page;
@@ -136,18 +237,45 @@ export class StateSensor {
     }
     this.attached = true;
 
+    // CDP also reports sockets opened before we connected. Once it is live it is
+    // the only source, so the same frame is never applied twice.
+    const handlePlaywrightFrame = (frame: { payload: string | Buffer }): void => {
+      if (!this.isCdpLive) {
+        this.handleWsMessages(parseWsMessages(frame.payload));
+      }
+    };
     this.page.on("websocket", (ws: WebSocket) => {
-      ws.on("framesent", (frame) => {
-        this.handleWsMessages(parseWsMessages(frame.payload));
-      });
-      ws.on("framereceived", (frame) => {
-        this.handleWsMessages(parseWsMessages(frame.payload));
-      });
+      ws.on("framesent", handlePlaywrightFrame);
+      ws.on("framereceived", handlePlaywrightFrame);
     });
+    this.cdpReady = this.attachCdp();
 
     this.page.on("response", (response: Response) => {
       this.handleHttpResponse(response);
     });
+  }
+
+  /** Loads the state that already existed before this sensor was attached. */
+  public async syncExistingState(): Promise<void> {
+    await this.cdpReady;
+    const bridge: unknown = await this.page
+      .evaluate(() => {
+        const host = window as unknown as {
+          __gcwWsBridge?: { snapshot: () => unknown };
+        };
+        return host.__gcwWsBridge?.snapshot() ?? null;
+      })
+      .catch(() => null);
+    if (isBridgeSnapshot(bridge)) {
+      this.hydrateFromBridge(bridge);
+    }
+    if (this.room === null && this.getSnapshot().isInLobby) {
+      await this.hydrateRoomFromDom();
+    }
+  }
+
+  public clearRoomState(): void {
+    this.room = null;
   }
 
   public resetMatchState(): void {
@@ -281,6 +409,81 @@ export class StateSensor {
       await this.page.waitForTimeout(pollIntervalMs);
     }
     return false;
+  }
+
+  private async attachCdp(): Promise<void> {
+    try {
+      const session = await this.page.context().newCDPSession(this.page);
+      const handleFrame = (event: {
+        response: { opcode: number; payloadData: string };
+      }): void => {
+        if (this.isCdpLive && event.response.opcode === 1) {
+          this.handleWsMessages(parseWsMessages(event.response.payloadData));
+        }
+      };
+      session.on("Network.webSocketFrameReceived", handleFrame);
+      session.on("Network.webSocketFrameSent", handleFrame);
+      await session.send("Network.enable");
+      this.isCdpLive = true;
+    } catch {
+      // No CDP available: Playwright's websocket events remain the source.
+    }
+  }
+
+  private hydrateFromBridge(bridge: BridgeSnapshot): void {
+    // Replaying twice would double the additive frames (MP gains).
+    if (bridge.bridgeId === this.hydratedBridgeId) {
+      return;
+    }
+    this.hydratedBridgeId = bridge.bridgeId;
+
+    const matchFrames = Object.values(bridge.latestMatchFrames);
+    const bySeq = new Map<number, BridgeFrame>();
+    for (const frame of [bridge.latestRoomRaw, ...matchFrames, ...bridge.frames]) {
+      if (frame) {
+        bySeq.set(frame.seq, frame);
+      }
+    }
+    if (matchFrames.length > 0) {
+      this.resetMatchState();
+    }
+    for (const frame of Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq)) {
+      this.handleWsMessages(parseWsMessages(frame.payload));
+    }
+  }
+
+  private async hydrateRoomFromDom(): Promise<void> {
+    const dom: unknown = await this.page.evaluate(readDomRoom).catch(() => null);
+    if (!isDomRoom(dom)) {
+      return;
+    }
+    const dungeon = DUNGEON_NAME_PATTERNS.find(([, pattern]) =>
+      pattern.test(dom.dungeonName),
+    )?.[0];
+    if (!dungeon) {
+      return;
+    }
+    const closed: number[] = [];
+    const occupiedSlots: number[] = [];
+    dom.slots.forEach((slot, index) => {
+      if (slot.isClosed) {
+        closed.push(index);
+      } else if (!slot.isOpen && slot.charName) {
+        occupiedSlots.push(index);
+      }
+    });
+    this.room = {
+      id: 0,
+      dungeon,
+      state: "waiting",
+      max: dom.slots.length - closed.length,
+      dif: toDifficultyIndex(dom.difficulty),
+      currentChar:
+        dom.slots[occupiedSlots[0] ?? 0]?.charName.toLowerCase() ?? "",
+      closed,
+      occupiedSlots,
+      totalSlots: dom.slots.length,
+    };
   }
 
   private handleHttpResponse(response: Response): void {
