@@ -41,6 +41,8 @@ const IPC_CHANNELS = {
   setGameVisible: "gcw:game-visible",
   reloadGame: "gcw:reload-game",
   openGameDevTools: "gcw:open-game-devtools",
+  setGameAudio: "gcw:game-audio",
+  getGameAudioInit: "gcw:game-audio-init",
 } as const;
 
 let uiServerClose: (() => Promise<void>) | null = null;
@@ -61,7 +63,10 @@ function isValidStageRect(value: unknown): value is StageRect {
   );
 }
 
-function createWebContentsViewAdapter(view: WebContentsView): GameViewAdapter {
+function createWebContentsViewAdapter(
+  view: WebContentsView,
+  buildSetAudioScript: (volume: number, muted: boolean) => string,
+): GameViewAdapter {
   return {
     setBounds(rect: StageRect): void {
       view.setBounds({
@@ -89,12 +94,42 @@ function createWebContentsViewAdapter(view: WebContentsView): GameViewAdapter {
         view.webContents.openDevTools({ mode: "detach" });
       }
     },
+    setAudioMuted(muted: boolean): void {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.setAudioMuted(muted);
+      }
+    },
+    setAudioVolume(volume: number, muted: boolean): void {
+      if (view.webContents.isDestroyed()) {
+        return;
+      }
+      const script = buildSetAudioScript(volume, muted);
+      try {
+        for (const frame of view.webContents.mainFrame.framesInSubtree) {
+          void frame.executeJavaScript(script).catch(() => {
+            // Ignore frames that are navigating or destroyed.
+          });
+        }
+      } catch {
+        void view.webContents.executeJavaScript(script).catch(() => {
+          // Ignore navigation races.
+        });
+      }
+    },
   };
 }
 
-function registerDesktopIpc(window: BrowserWindow): () => void {
+function registerDesktopIpc(
+  window: BrowserWindow,
+  buildInitAudioScript: (volume: number, muted: boolean) => string,
+): () => void {
   const isFromMainWindow = (event: IpcMainEvent): boolean =>
     !window.isDestroyed() && event.sender === window.webContents;
+
+  const isFromGameView = (event: IpcMainEvent): boolean =>
+    gameView !== null &&
+    !gameView.webContents.isDestroyed() &&
+    event.sender === gameView.webContents;
 
   const onSetStageBounds = (event: IpcMainEvent, payload: unknown): void => {
     if (!isFromMainWindow(event) || !isValidStageRect(payload)) {
@@ -124,16 +159,47 @@ function registerDesktopIpc(window: BrowserWindow): () => void {
     gameViewController?.openDevTools();
   };
 
+  const onSetGameAudio = (event: IpcMainEvent, payload: unknown): void => {
+    if (!isFromMainWindow(event) || !payload || typeof payload !== "object") {
+      return;
+    }
+    const candidate = payload as Record<string, unknown>;
+    const patch: { volume?: number; muted?: boolean } = {};
+    if (typeof candidate.volume === "number" && Number.isFinite(candidate.volume)) {
+      patch.volume = candidate.volume;
+    }
+    if (typeof candidate.muted === "boolean") {
+      patch.muted = candidate.muted;
+    }
+    gameViewController?.setAudio(patch);
+  };
+
+  const onGetGameAudioInit = (event: IpcMainEvent): void => {
+    if (!isFromGameView(event)) {
+      event.returnValue = "";
+      return;
+    }
+    const state = gameViewController?.getAudioState() ?? {
+      volume: 100,
+      muted: false,
+    };
+    event.returnValue = buildInitAudioScript(state.volume, state.muted);
+  };
+
   ipcMain.on(IPC_CHANNELS.setStageBounds, onSetStageBounds);
   ipcMain.on(IPC_CHANNELS.setGameVisible, onSetGameVisible);
   ipcMain.on(IPC_CHANNELS.reloadGame, onReloadGame);
   ipcMain.on(IPC_CHANNELS.openGameDevTools, onOpenGameDevTools);
+  ipcMain.on(IPC_CHANNELS.setGameAudio, onSetGameAudio);
+  ipcMain.on(IPC_CHANNELS.getGameAudioInit, onGetGameAudioInit);
 
   return () => {
     ipcMain.removeListener(IPC_CHANNELS.setStageBounds, onSetStageBounds);
     ipcMain.removeListener(IPC_CHANNELS.setGameVisible, onSetGameVisible);
     ipcMain.removeListener(IPC_CHANNELS.reloadGame, onReloadGame);
     ipcMain.removeListener(IPC_CHANNELS.openGameDevTools, onOpenGameDevTools);
+    ipcMain.removeListener(IPC_CHANNELS.setGameAudio, onSetGameAudio);
+    ipcMain.removeListener(IPC_CHANNELS.getGameAudioInit, onGetGameAudioInit);
   };
 }
 
@@ -146,10 +212,18 @@ async function createMainWindow(): Promise<void> {
     userDataDir,
   });
 
-  const [{ startUiServer }, { GAME_LOBBY_URL }] = await Promise.all([
+  const [
+    { startUiServer },
+    { GAME_LOBBY_URL },
+    { loadUserSettings },
+    { buildGameAudioInitScript, buildSetGameAudioScript },
+  ] = await Promise.all([
     import("../ui/server.js"),
     import("../core/constants.js"),
+    import("../core/user-settings.js"),
+    import("../core/game-audio.js"),
   ]);
+  const initialSettings = await loadUserSettings(userDataDir);
   const server = await startUiServer(0);
   uiServerClose = server.close;
 
@@ -173,8 +247,8 @@ async function createMainWindow(): Promise<void> {
 
   gameView = new WebContentsView({
     webPreferences: {
-      partition: GAME_SESSION_PARTITION,
       preload: GAME_PRELOAD_PATH,
+      partition: GAME_SESSION_PARTITION,
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -184,17 +258,26 @@ async function createMainWindow(): Promise<void> {
   mainWindow.contentView.addChildView(gameView);
 
   gameViewController = new GameViewController(
-    createWebContentsViewAdapter(gameView),
+    createWebContentsViewAdapter(gameView, buildSetGameAudioScript),
     { isDevMode: !app.isPackaged },
   );
+  gameViewController.setAudio({
+    volume: initialSettings.audioVolume,
+    muted: initialSettings.audioMuted,
+  });
 
-  const reapplyZoom = (): void => {
+  const reapplyStageState = (): void => {
     gameViewController?.reapplyZoom();
+    gameViewController?.reapplyAudio();
   };
-  gameView.webContents.on("did-finish-load", reapplyZoom);
-  gameView.webContents.on("did-navigate", reapplyZoom);
+  const reapplyAudioOnly = (): void => {
+    gameViewController?.reapplyAudio();
+  };
+  gameView.webContents.on("did-finish-load", reapplyStageState);
+  gameView.webContents.on("did-navigate", reapplyStageState);
+  gameView.webContents.on("did-frame-finish-load", reapplyAudioOnly);
 
-  const unregisterIpc = registerDesktopIpc(mainWindow);
+  const unregisterIpc = registerDesktopIpc(mainWindow, buildGameAudioInitScript);
 
   void gameView.webContents.loadURL(GAME_LOBBY_URL).catch(() => {
     // Ignore navigation aborts if the window closes while loading.

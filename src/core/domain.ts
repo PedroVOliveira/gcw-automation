@@ -69,6 +69,8 @@ export interface UserSettings {
   readonly infinite: boolean;
   readonly stopOnFailure: boolean;
   readonly tutorialSeen: boolean;
+  readonly audioVolume: number;
+  readonly audioMuted: boolean;
 }
 
 export interface SkillBinding {

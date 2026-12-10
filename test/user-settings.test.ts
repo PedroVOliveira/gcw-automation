@@ -139,6 +139,8 @@ describe("UserSettings & Keybindings HTTP API (/api/settings)", () => {
     assert.equal(body.settings.infinite, false);
     assert.equal(body.settings.stopOnFailure, false);
     assert.equal(body.settings.tutorialSeen, false);
+    assert.equal(body.settings.audioVolume, 100);
+    assert.equal(body.settings.audioMuted, false);
   });
 
   it("persists custom keybindings and execution settings across server restarts", async () => {
@@ -196,6 +198,8 @@ describe("UserSettings & Keybindings HTTP API (/api/settings)", () => {
     assert.deepEqual(getBody.settings, {
       ...updatePayload,
       tutorialSeen: false,
+      audioVolume: 100,
+      audioMuted: false,
     });
   });
 

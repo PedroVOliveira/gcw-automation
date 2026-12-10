@@ -7,11 +7,17 @@ interface StageRectPayload {
   readonly height: number;
 }
 
+interface GameAudioPayload {
+  readonly volume?: number;
+  readonly muted?: boolean;
+}
+
 const IPC_CHANNELS = {
   setStageBounds: "gcw:stage-bounds",
   setGameVisible: "gcw:game-visible",
   reloadGame: "gcw:reload-game",
   openGameDevTools: "gcw:open-game-devtools",
+  setGameAudio: "gcw:game-audio",
 } as const;
 
 contextBridge.exposeInMainWorld("gcwDesktop", {
@@ -35,5 +41,18 @@ contextBridge.exposeInMainWorld("gcwDesktop", {
   },
   openGameDevTools(): void {
     ipcRenderer.send(IPC_CHANNELS.openGameDevTools);
+  },
+  setGameAudio(payload: GameAudioPayload): void {
+    if (!payload || typeof payload !== "object") {
+      return;
+    }
+    const next: { volume?: number; muted?: boolean } = {};
+    if (typeof payload.volume === "number" && Number.isFinite(payload.volume)) {
+      next.volume = Math.min(100, Math.max(0, Math.round(payload.volume)));
+    }
+    if (typeof payload.muted === "boolean") {
+      next.muted = payload.muted;
+    }
+    ipcRenderer.send(IPC_CHANNELS.setGameAudio, next);
   },
 });
