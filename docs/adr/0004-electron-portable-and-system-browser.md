@@ -16,3 +16,4 @@ Para distribuir o projeto a usuários finais sem expor código-fonte, terminal o
 - Os três modos coexistem no mesmo repositório: CLI (`pnpm run-workflow`), web local (`pnpm ui`) e app desktop (`pnpm desktop` / releases portáteis).
 - `playwright` e `playwright-core` ficam em `asarUnpack` no `electron-builder.yml` para que o driver do Playwright execute fora do arquivo `.asar`.
 - Quando rodado pelo Electron, `GCW_DATA_DIR` redireciona `user-data-dir/`, `recordings/` e `artifacts/` para o diretório gravável `app.getPath("userData")`.
+- O app de macOS é assinado de forma ad-hoc, sem notarização (sem Apple Developer Program) e com hardened runtime desativado: o Gatekeeper bloqueia a primeira abertura até o usuário liberar o app. O `.dmg` é somente para Apple Silicon (arm64), sem build para Intel.
