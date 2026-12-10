@@ -17,6 +17,7 @@ function createFakeSensor(
   getSnap: () => GameStateSnapshot,
 ): StateSensor {
   return {
+    syncExistingState: async () => {},
     resetMatchState: () => {},
     getSnapshot: getSnap,
     getLivingMonstersForCurrentStage: () => [],

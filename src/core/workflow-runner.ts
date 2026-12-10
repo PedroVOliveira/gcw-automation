@@ -2,7 +2,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { BrowserContext, Page } from "playwright";
 import { resolveCharacter } from "../characters/registry.js";
-import { waitIfServerUpdating } from "../workflows/dungeon-base.js";
+import {
+  isMatchInProgress,
+  waitIfServerUpdating,
+} from "../workflows/dungeon-base.js";
 import { resolveWorkflow } from "../workflows/registry.js";
 import {
   DifficultyPreset,
@@ -119,7 +122,11 @@ export async function runExecutionPlanItem(
   console.log(
     `\n=== Iniciando Workflow "${workflow.name}" com "${character.displayName}" (keymap: ${keymapLabel}) ===`,
   );
-  if (!callbacks?.skipInitialPrepareRoom) {
+  await sensor.syncExistingState();
+  if (
+    !callbacks?.skipInitialPrepareRoom &&
+    !isMatchInProgress(sensor.getSnapshot())
+  ) {
     await workflow.prepareRoom(ctx);
   }
 

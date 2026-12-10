@@ -247,6 +247,8 @@ describe("Ticket 03: Electron game-preload and WS bridge wiring", () => {
       await page2.addInitScript(GAME_WS_BRIDGE_SCRIPT);
       await page2.addInitScript(GAME_WS_BRIDGE_SCRIPT);
 
+      // Init scripts only run on navigation, not on setContent alone.
+      await page2.goto("data:text/html,");
       await page2.setContent(`
         <script>
           const ws = new window.WebSocket("wss://game.grandchaseweb.com.br/ws");
@@ -674,6 +676,7 @@ describe("Ticket 03: Direct in-match takeover and workflow resumption", () => {
     ];
 
     const page = {
+      on: () => {},
       url: () => currentUrl,
       isClosed: () => false,
       goto: async (url: string) => {

@@ -12,9 +12,8 @@ import type {
 } from "../core/domain.js";
 import {
   collectChestAndReturnToRoom,
-  configureRoomBeforeStart,
+  prepareAndStartMatchIfNeeded,
   prepareDungeonRoom,
-  startMatchFromRoom,
 } from "./dungeon-base.js";
 
 const LABEL = "Berkas";
@@ -35,13 +34,10 @@ export class BerkasWorkflow implements Workflow {
     const { page, sensor, character } = ctx;
     const combat = new CombatEngine(page, character.combatProfile, sensor);
 
-    sensor.resetMatchState();
     combat.resetCooldowns();
 
     try {
-      await configureRoomBeforeStart(ctx, LABEL);
-      console.log("[Berkas] Iniciando partida na sala...");
-      await startMatchFromRoom(ctx, LABEL);
+      await prepareAndStartMatchIfNeeded(ctx, LABEL, this.name);
       console.log("[Berkas] Stage 0: correndo para o portal...");
       await this.crossStageZeroPortal(ctx, combat);
       console.log("[Berkas] Stage 1: descendo pelo segundo portal...");

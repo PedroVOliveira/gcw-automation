@@ -12,6 +12,7 @@ import {
 } from "../core/constants.js";
 import type { WorkflowExecutionContext } from "../core/domain.js";
 import type {
+  GameStateSnapshot,
   MonsterSnapshot,
   PlayerSnapshot,
   RoomSnapshot,
@@ -22,6 +23,8 @@ const SLOT_CLOSE_MAX_PASSES = 3;
 const SLOT_CLOSE_CONFIRM_TIMEOUT_MS = 1_200;
 const SLOT_CLOSE_POLL_INTERVAL_MS = 80;
 const SLOT_CLOSE_RETRY_DELAY_MS = 150;
+const ROOM_EXIT_TIMEOUT_MS = 5_000;
+const MATCH_FOCUS_POINT = { x: 640, y: 360 } as const;
 
 export async function clickLogicalPoint(
   page: Page,
@@ -188,6 +191,28 @@ export async function ensureRoomCharacter(
   }
 }
 
+async function leaveCurrentRoom(
+  ctx: WorkflowExecutionContext,
+  dungeonKey: string,
+  label: string,
+): Promise<void> {
+  const { page, sensor, isAborted } = ctx;
+  console.log(`[${label}] Sala atual e de outra dungeon. Voltando ao lobby...`);
+
+  const exitBtn = page.locator('div[data-name="btn_exit"]').first();
+  if (await exitBtn.isVisible().catch(() => false)) {
+    await exitBtn.click().catch(() => {});
+    await sensor.waitFor(
+      (snap) => !snap.room || snap.room.dungeon === dungeonKey,
+      ROOM_EXIT_TIMEOUT_MS,
+      isAborted,
+    );
+  } else {
+    await page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
+  }
+  sensor.clearRoomState();
+}
+
 export async function prepareDungeonRoom(
   ctx: WorkflowExecutionContext,
   dungeonKey: string,
@@ -199,6 +224,12 @@ export async function prepareDungeonRoom(
   if (!sensor.getSnapshot().isInLobby) {
     sensor.resetMatchState();
     await page.goto(GAME_LOBBY_URL, { waitUntil: "domcontentloaded" });
+  }
+
+  await sensor.syncExistingState();
+  const currentDungeon = sensor.getSnapshot().room?.dungeon;
+  if (currentDungeon && currentDungeon !== dungeonKey && !isAborted()) {
+    await leaveCurrentRoom(ctx, dungeonKey, label);
   }
 
   const alreadyInRoom = await sensor.waitFor(
@@ -676,7 +707,37 @@ export async function startMatchFromRoom(
     throw new Error(`A partida de ${label} nao iniciou a tempo.`);
   }
 
-  await clickLogicalPoint(page, 640, 360).catch(() => {});
+  await focusMatchCanvas(page);
+}
+
+async function focusMatchCanvas(page: Page): Promise<void> {
+  await clickLogicalPoint(page, MATCH_FOCUS_POINT.x, MATCH_FOCUS_POINT.y).catch(
+    () => {},
+  );
+}
+
+export function isMatchInProgress(snapshot: GameStateSnapshot): boolean {
+  return snapshot.isInMatch && !snapshot.won && !snapshot.finishedApiSeen;
+}
+
+/** Returns true when it took over a match that was already running. */
+export async function prepareAndStartMatchIfNeeded(
+  ctx: WorkflowExecutionContext,
+  label: string,
+  workflowName: WorkflowName,
+): Promise<boolean> {
+  const { page, sensor } = ctx;
+  if (isMatchInProgress(sensor.getSnapshot())) {
+    console.log(`[${label}] Partida em andamento: assumindo o combate...`);
+    await focusMatchCanvas(page);
+    return true;
+  }
+
+  sensor.resetMatchState();
+  await configureRoomBeforeStart(ctx, label, workflowName);
+  console.log(`[${label}] Iniciando partida na sala...`);
+  await startMatchFromRoom(ctx, label);
+  return false;
 }
 
 export async function collectChestAndReturnToRoom(
