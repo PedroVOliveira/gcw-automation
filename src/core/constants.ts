@@ -41,6 +41,19 @@ export interface LogicalPoint {
   readonly y: number;
 }
 
+/** A control with no DOM handle: viewport point plus its `.gcscreen` position. */
+export interface ScreenSpot extends LogicalPoint {
+  readonly gcscreenX: number;
+  readonly gcscreenY: number;
+}
+
+// Taken from the recording of 2026-12-10 that created a Tower room.
+export const SPECIAL_MISSION_SPOTS = {
+  dungeonTab: { x: 99, y: 34, gcscreenX: 27, gcscreenY: 41 },
+  specialMissions: { x: 1097, y: 97, gcscreenX: 1237, gcscreenY: 118 },
+  confirmCreate: { x: 619, y: 428, gcscreenX: 658, gcscreenY: 519 },
+} as const satisfies Record<string, ScreenSpot>;
+
 export const ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY: Readonly<
   Record<number, Readonly<Record<number, LogicalPoint>>>
 > = {
@@ -100,6 +113,7 @@ export const DUNGEON_KEYS = {
   furnace: "hellsfurnace",
   trialForest: "trialforest",
   calnat: "cathal",
+  extinction: "extinction",
 } as const;
 
 export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
@@ -110,6 +124,7 @@ export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
   [DUNGEON_KEYS.furnace, /Fornalha|Furnace|Crucible/i],
   [DUNGEON_KEYS.trialForest, /Floresta do Desafio|Trial Forest/i],
   [DUNGEON_KEYS.calnat, /Calnat|Cathal|Explos/i],
+  [DUNGEON_KEYS.extinction, /Tower of Disappearance|Torre da Extin[cç][aã]o/i],
 ];
 
 export const CALNAT_CONSTANTS = {
@@ -176,6 +191,7 @@ export enum WorkflowName {
   Furnace = "furnace",
   TrialForest = "trial-forest",
   Calnat = "calnat",
+  Extinction = "extinction",
   Awakening = "awakening",
   ClassQuest = "class-quest",
 }
@@ -186,6 +202,7 @@ export const WORKFLOW_SUPPORTS_MASTER: Record<WorkflowName, boolean> = {
   [WorkflowName.Furnace]: true,
   [WorkflowName.TrialForest]: false,
   [WorkflowName.Calnat]: true,
+  [WorkflowName.Extinction]: false,
   [WorkflowName.Awakening]: false,
   [WorkflowName.ClassQuest]: false,
 };

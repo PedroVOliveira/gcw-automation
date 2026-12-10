@@ -7,9 +7,11 @@ import {
   GCSCREEN_LOGICAL_SIZE,
   MAINTENANCE_CONSTANTS,
   ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY,
+  SPECIAL_MISSION_SPOTS,
   VIEWPORT,
   WORKFLOW_SUPPORTS_MASTER,
   type LogicalPoint,
+  type ScreenSpot,
   type WorkflowName,
 } from "../core/constants.js";
 import type { WorkflowExecutionContext } from "../core/domain.js";
@@ -259,11 +261,45 @@ async function leaveCurrentRoom(
   sensor.clearRoomState();
 }
 
+async function clickScreenSpot(page: Page, spot: ScreenSpot): Promise<void> {
+  await clickGameScreenPoint(
+    page,
+    spot.gcscreenX,
+    spot.gcscreenY,
+    spot,
+  ).catch(() => {});
+}
+
+async function openSpecialMissions(
+  ctx: WorkflowExecutionContext,
+): Promise<void> {
+  const { page } = ctx;
+  const shouldStop = (): boolean => isPreMatchStopped(ctx);
+  const { dungeonTab, specialMissions } = SPECIAL_MISSION_SPOTS;
+
+  for (const spot of [dungeonTab, specialMissions]) {
+    if (shouldStop()) {
+      return;
+    }
+    await clickScreenSpot(page, spot);
+    if (await waitInterruptible(page, 800, shouldStop)) {
+      return;
+    }
+  }
+}
+
+export interface PrepareRoomOptions {
+  // Opens the Special Mission list when the dungeon row is not on screen and
+  // confirms the dialog that "Create room" opens.
+  readonly throughSpecialMissions?: boolean;
+}
+
 export async function prepareDungeonRoom(
   ctx: WorkflowExecutionContext,
   dungeonKey: string,
   label: string,
   rowTextPattern: RegExp,
+  options: PrepareRoomOptions = {},
 ): Promise<void> {
   const { page, sensor, character } = ctx;
   const shouldStop = (): boolean => isPreMatchStopped(ctx);
@@ -339,6 +375,12 @@ export async function prepareDungeonRoom(
   const dungeonRow = page
     .locator("div.gspecial-row", { hasText: rowTextPattern })
     .first();
+  if (
+    options.throughSpecialMissions &&
+    !(await dungeonRow.isVisible().catch(() => false))
+  ) {
+    await openSpecialMissions(ctx);
+  }
   if (await dungeonRow.isVisible().catch(() => false)) {
     if (shouldStop()) {
       return;
@@ -348,7 +390,11 @@ export async function prepareDungeonRoom(
       return;
     }
     const createBtn = page
-      .locator("div.gw.btn", { hasText: "Create room" })
+      .locator("div.gw.btn", {
+        hasText: options.throughSpecialMissions
+          ? /Create room|Criar sala/i
+          : "Create room",
+      })
       .first();
     if (await createBtn.isVisible().catch(() => false)) {
       if (shouldStop()) {
@@ -357,6 +403,12 @@ export async function prepareDungeonRoom(
       await createBtn.click().catch(() => {});
       if (await waitInterruptible(page, 1_200, shouldStop)) {
         return;
+      }
+      if (options.throughSpecialMissions) {
+        await clickScreenSpot(page, SPECIAL_MISSION_SPOTS.confirmCreate);
+        if (await waitInterruptible(page, 1_200, shouldStop)) {
+          return;
+        }
       }
     }
   }
