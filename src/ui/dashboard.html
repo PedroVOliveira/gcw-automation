@@ -2089,6 +2089,30 @@
         }
       }
 
+      function renderCurrentExecution(workflow, characterId) {
+        if (!workflow || !characterId) {
+          statCurrent.textContent = "—";
+          statCurrentPortrait.removeAttribute("src");
+          statCurrentPortrait.alt = "";
+          statCurrentPortrait.hidden = true;
+          return;
+        }
+        statCurrent.textContent = `${workflow} · ${characterId}`;
+        if (ALL_CHARS.includes(characterId)) {
+          const nextSrc = `/assets/characters/${characterId}.png`;
+          if (statCurrentPortrait.getAttribute("src") !== nextSrc) {
+            statCurrentPortrait.src = nextSrc;
+          }
+          statCurrentPortrait.alt =
+            characterId.charAt(0).toUpperCase() + characterId.slice(1);
+          statCurrentPortrait.hidden = false;
+        } else {
+          statCurrentPortrait.removeAttribute("src");
+          statCurrentPortrait.alt = "";
+          statCurrentPortrait.hidden = true;
+        }
+      }
+
       function setModeUi(mode) {
         currentMode = mode;
         const busy = mode !== "idle";
@@ -2143,6 +2167,7 @@
         if (mode === "idle") {
           appliedConfigJson = null;
           pendingServerApply = false;
+          renderCurrentExecution(null, null);
         } else if (isActiveHotSwapMode(mode) && appliedConfigJson === null) {
           appliedConfigJson = JSON.stringify(getCurrentFormConfig());
         }
@@ -2622,29 +2647,29 @@
         if (msg.kind === "status") {
           setModeUi(msg.mode);
           if (msg.mode === "idle") {
+            renderCurrentExecution(null, null);
             loadDiagnostics();
+          } else if (msg.activeConfig) {
+            renderCurrentExecution(
+              msg.activeConfig.workflow,
+              msg.activeConfig.characterId,
+            );
+          } else if (msg.activeConfig === null) {
+            renderCurrentExecution(null, null);
           }
         }
         if (msg.kind === "config") {
           pendingServerApply = Boolean(msg.pending);
+          if (msg.applied && msg.config) {
+            renderCurrentExecution(msg.config.workflow, msg.config.characterId);
+          }
           updateApplyConfigUi();
         }
         if (msg.kind === "log") {
           appendLog(msg.level, msg.message);
         }
         if (msg.kind === "progress") {
-          statCurrent.textContent = `${msg.workflow} · ${msg.characterId}`;
-          if (msg.characterId && ALL_CHARS.includes(msg.characterId)) {
-            const nextSrc = `/assets/characters/${msg.characterId}.png`;
-            if (statCurrentPortrait.getAttribute("src") !== nextSrc) {
-              statCurrentPortrait.src = nextSrc;
-            }
-            statCurrentPortrait.alt =
-              msg.characterId.charAt(0).toUpperCase() + msg.characterId.slice(1);
-            statCurrentPortrait.hidden = false;
-          } else {
-            statCurrentPortrait.hidden = true;
-          }
+          renderCurrentExecution(msg.workflow, msg.characterId);
           statVictories.textContent = String(msg.victories);
           statDefeats.textContent = String(msg.defeats);
           statFailures.textContent = String(msg.failures);

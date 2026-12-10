@@ -283,9 +283,22 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   };
   consoleBroadcasters.add(broadcast);
 
+  const buildStatusPayload = (
+    targetMode: ControllerMode = mode,
+  ): Record<string, unknown> => ({
+    kind: "status",
+    mode: targetMode,
+    activeConfig: activeConfig
+      ? {
+          workflow: activeConfig.workflow,
+          characterId: activeConfig.characterId,
+        }
+      : null,
+  });
+
   const setMode = (nextMode: ControllerMode): void => {
     mode = nextMode;
-    broadcast({ kind: "status", mode });
+    broadcast(buildStatusPayload(mode));
   };
 
   const resolvePauseWaiter = (action: RunBoundaryAction): void => {
@@ -464,6 +477,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           completedRunsForTarget = 0;
         }
 
+        activeConfig = nextRequest;
         broadcast({
           kind: "config",
           pending: false,
@@ -526,6 +540,13 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     activeConfig = request;
     pendingConfig = null;
     setMode("running");
+    broadcast({
+      kind: "config",
+      pending: false,
+      applied: true,
+      mode,
+      config: request,
+    });
 
     try {
       await runner(request, control);
@@ -698,7 +719,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         Connection: "keep-alive",
       });
       sseClients.add(res);
-      res.write(`data: ${JSON.stringify({ kind: "status", mode })}\n\n`);
+      res.write(`data: ${JSON.stringify(buildStatusPayload(mode))}\n\n`);
       req.on("close", () => {
         sseClients.delete(res);
       });
