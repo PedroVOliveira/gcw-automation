@@ -27,6 +27,8 @@ const SLOT_CLOSE_RETRY_DELAY_MS = 150;
 const DIFFICULTY_CHANGE_TIMEOUT_MS = 1_200;
 const DIFFICULTY_CHANGE_POLL_INTERVAL_MS = 60;
 const DIFFICULTY_MAX_ATTEMPTS = 3;
+const UNLOCK_NOTICE_PATTERN =
+  /unlock the next difficulty|desbloque\w*[^\n]{0,60}dificuldade/i;
 
 export async function clickLogicalPoint(
   page: Page,
@@ -470,7 +472,7 @@ async function selectSingleDifficulty(
     if (await waitForDifficultyChange(ctx, target.dif, timeoutMs, pollIntervalMs)) {
       return "selected";
     }
-    if (await dismissNoticeModalIfPresent(ctx)) {
+    if (await dismissUnlockNoticeIfPresent(ctx)) {
       return "disabled";
     }
   }
@@ -527,6 +529,25 @@ async function dismissNoticeModalIfPresent(
   }
 
   return false;
+}
+
+// A generic "OK" button or "notice" text is not proof of a locked difficulty;
+// only the game's unlock notice may trigger a downgrade.
+async function dismissUnlockNoticeIfPresent(
+  ctx: WorkflowExecutionContext,
+): Promise<boolean> {
+  const hasUnlockNotice = await ctx.page
+    .evaluate(
+      (source) =>
+        new RegExp(source, "i").test(document.body?.innerText ?? ""),
+      UNLOCK_NOTICE_PATTERN.source,
+    )
+    .catch(() => false);
+  if (!hasUnlockNotice) {
+    return false;
+  }
+  await dismissNoticeModalIfPresent(ctx);
+  return true;
 }
 
 async function selectProgressiveDifficulty(

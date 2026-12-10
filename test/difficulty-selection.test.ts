@@ -546,6 +546,39 @@ describe("Ticket 01: Difficulty selection across Electron 1280x720 and external 
     });
   }
 
+  it("does not treat unrelated 'OK' or 'notice' page text as a locked difficulty", async () => {
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 720 },
+    });
+    try {
+      await page.setContent(
+        buildGameRoomHtml({
+          viewportWidth: 1280,
+          viewportHeight: 720,
+          includeRoomDom: false,
+          delayDifUpdateMs: 60_000,
+        }),
+      );
+      await page.evaluate(() => {
+        const chat = document.createElement("div");
+        chat.setAttribute("role", "button");
+        chat.textContent = "Notice / aviso: look, ok";
+        chat.style.cssText = "position:fixed;left:0;top:0;z-index:998;";
+        document.body.prepend(chat);
+      });
+
+      const ctx = createBrowserBackedContext(page, DifficultyPreset.Master);
+      await assert.rejects(
+        configureRoomBeforeStart(ctx, "Berkas", WorkflowName.Berkas, {
+          difficultyConfirmTimeoutMs: 100,
+        }),
+        /nao confirmada/,
+      );
+    } finally {
+      await page.close();
+    }
+  });
+
   it("dismisses the game's unlock notice modal and falls back when a coordinate click hits a genuinely locked difficulty", async () => {
     const page = await browser.newPage({
       viewport: { width: 1280, height: 633 },
