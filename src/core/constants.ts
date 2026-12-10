@@ -169,6 +169,11 @@ export const EXTINCTION_CONSTANTS = {
   // Petrifies and then kills with any skill that lands: the fight must be short.
   gadosenMonsterIds: new Set<number>([869, 876]),
   petrifiedAnim: "common_stonecurse",
+  // Down pressed off the portal drops through the platform instead.
+  portalToleranceX: 0.06,
+  portalToleranceY: 0.12,
+  portalTapMs: 120,
+  portalCooldownMs: 350,
   platformsByStage: [
     EXTINCTION_MAP_01,
     EXTINCTION_MAP_02,

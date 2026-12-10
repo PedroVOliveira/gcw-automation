@@ -117,8 +117,8 @@ export class ExtinctionWorkflow implements Workflow {
     }
   }
 
-  // The game moves to the next floor by itself once the boss dies, so the
-  // portal it announces is never read.
+  // The game announces a portal once the floor is cleared; pressing down on it
+  // leads to the next one. The last floor ends the run without a portal.
   private async clearFloors(
     ctx: WorkflowExecutionContext,
     combat: CombatEngine,
@@ -128,6 +128,7 @@ export class ExtinctionWorkflow implements Workflow {
     const deadline = Date.now() + BERKAS_CONSTANTS.combatTimeoutMs;
     let lastLoggedStage: number | null = null;
     let lastDropAt = 0;
+    let lastPortalAt = 0;
     let jumpingUntil = 0;
     let zeroHpSince: number | null = null;
     let wasPetrified = false;
@@ -176,15 +177,18 @@ export class ExtinctionWorkflow implements Workflow {
       }
 
       const { player } = snap;
-      const target = pickTarget(sensor.getLivingMonstersForCurrentStage());
-      const isBurst = target !== null && isGadosen(target);
+      const portal = sensor.getPortalForCurrentStage();
+      const target = portal
+        ? null
+        : pickTarget(sensor.getLivingMonstersForCurrentStage());
+      const destination = portal ?? target;
       // The combat engine only drinks while fighting; against the Gadosen the
       // MP has to be there on arrival.
-      if (isBurst) {
+      if (target && isGadosen(target)) {
         await combat.usePotionsIfNeeded(snap);
       }
       // Steering during a jump would carry the character past the ledge.
-      if (!player || !target || Date.now() < jumpingUntil) {
+      if (!player || !destination || Date.now() < jumpingUntil) {
         await combat.releaseMovementKeys();
         await page.waitForTimeout(COMBAT_TICK_MS);
         continue;
@@ -192,14 +196,37 @@ export class ExtinctionWorkflow implements Workflow {
 
       const platforms =
         EXTINCTION_CONSTANTS.platformsByStage[player.stage] ?? [];
-      const step = nextRouteStep(platforms, player, target, attackRangeX);
-      if (step.kind === "arrived") {
+      const step = nextRouteStep(
+        platforms,
+        player,
+        destination,
+        target ? attackRangeX : EXTINCTION_CONSTANTS.portalToleranceX,
+      );
+      if (step.kind === "arrived" && target) {
         // Level changes are the route's job, not the combat engine's.
+        // Every boss here is fought in burst: in normal combat a skill that
+        // keeps failing holds the others back.
         await combat.tickAgainstTarget(
           snap,
           { x: target.x, y: player.y },
-          { isBurst },
+          { isBurst: true },
         );
+      } else if (step.kind === "arrived") {
+        const isOnPortal =
+          (await combat.moveTowardX(
+            player.x,
+            destination.x,
+            EXTINCTION_CONSTANTS.portalToleranceX,
+          )) &&
+          Math.abs(player.y - destination.y) <=
+            EXTINCTION_CONSTANTS.portalToleranceY;
+        if (
+          isOnPortal &&
+          Date.now() - lastPortalAt >= EXTINCTION_CONSTANTS.portalCooldownMs
+        ) {
+          lastPortalAt = Date.now();
+          await combat.tapKey(movement.down, EXTINCTION_CONSTANTS.portalTapMs);
+        }
       } else if (
         await combat.moveTowardX(player.x, step.takeoffX, TAKEOFF_TOLERANCE_X)
       ) {

@@ -29,6 +29,8 @@ interface Foe extends Point {
 
 interface Floor {
   readonly platforms: readonly Platform[];
+  /** Where the game opens the way to the next floor. */
+  readonly portal?: Point;
   readonly spawn: Point;
   readonly foes: readonly Foe[];
 }
@@ -56,6 +58,7 @@ const MAP_03: readonly Platform[] = [
 // Monster ids and positions seen in the Heroic recording.
 const CURSED_STONE: Foe = { id: 865, x: 2.25, y: 0.3, maxHp: 196_917 };
 const GORGOS_FLOOR: Floor = {
+  portal: { x: 1.99, y: 1.1 },
   platforms: MAP_01,
   spawn: { x: 0.25, y: 0.3 },
   foes: [
@@ -65,16 +68,19 @@ const GORGOS_FLOOR: Floor = {
   ],
 };
 const GADOSEN_FLOOR: Floor = {
+  portal: { x: 1.03, y: 1.5 },
   platforms: MAP_02,
   spawn: { x: 0.6, y: 1.5 },
   foes: [{ id: 869, x: 1.56, y: 0.3, maxHp: 337_021, isBoss: true }],
 };
 const KAMIKI_FLOOR: Floor = {
+  portal: { x: 1.29, y: 1.1 },
   platforms: MAP_01,
   spawn: { x: 0.6, y: 1.5 },
   foes: [{ id: 867, x: 1.42, y: 0.7, maxHp: 323_891, isBoss: true }],
 };
 const GAIKOZ_FLOOR: Floor = {
+  portal: { x: 2.25, y: 0.3 },
   platforms: MAP_02,
   spawn: { x: 0.6, y: 1.5 },
   foes: [{ id: 868, x: 2.62, y: 0.7, maxHp: 337_630, isBoss: true }],
@@ -106,9 +112,12 @@ const HITS_TO_KILL = 3;
 const HIT_RANGE_X = 0.45;
 const HIT_RANGE_Y = 0.15;
 const STAGE_TRANSITION_MS = 1_500;
+const DEFAULT_PORTAL: Point = { x: 2, y: 0.3 };
+// The farthest from a portal the winning recording still changed floors.
+const PORTAL_REACH_X = 0.13;
 const SIMULATION_LIMIT_MS = 180_000;
 
-const SKILL_KEYS = new Set(["KeyG", "KeyD", "KeyB", "KeyS"]);
+const SKILL_KEYS = new Set(["KeyG", "KeyD", "KeyB", "KeyS", "KeyA"]);
 const ATTACK_KEYS = new Set(["KeyZ", ...SKILL_KEYS]);
 
 interface TowerOptions {
@@ -167,11 +176,11 @@ function createTower(options: TowerOptions = {}) {
   let droppedFrom: number | null = null;
   let hits: number[] = [];
   let clearedAt: number | null = null;
+  let enteredPortalAt: number | null = null;
   let won = false;
   let isInMatch = true;
   let chestPicked = false;
   let finishedApiSeen = false;
-  const pressedAfterBoss: string[] = [];
   const pressedAfterDeath: string[] = [];
   const isDead = (): boolean =>
     options.diesAfterMs !== undefined && elapsed >= options.diesAfterMs;
@@ -189,8 +198,11 @@ function createTower(options: TowerOptions = {}) {
     droppedFrom = null;
     hits = floor().foes.map(() => 0);
     clearedAt = null;
+    enteredPortalAt = null;
   };
   enterFloor();
+
+  const portal = (): Point => floor().portal ?? DEFAULT_PORTAL;
 
   const isOver = ([, fromX, toX]: Platform): boolean => x >= fromX && x <= toX;
   const isAlive = (index: number): boolean =>
@@ -254,13 +266,15 @@ function createTower(options: TowerOptions = {}) {
       clearedAt = elapsed;
       clearedFloors.push(stage);
     }
-    if (clearedAt !== null && elapsed - clearedAt >= STAGE_TRANSITION_MS) {
-      if (stage === floors.length - 1) {
-        won = true;
-      } else {
-        stage += 1;
-        enterFloor();
-      }
+    if (stage === floors.length - 1) {
+      won ||=
+        clearedAt !== null && elapsed - clearedAt >= STAGE_TRANSITION_MS;
+    } else if (
+      enteredPortalAt !== null &&
+      elapsed - enteredPortalAt >= STAGE_TRANSITION_MS
+    ) {
+      stage += 1;
+      enterFloor();
     }
   };
 
@@ -305,9 +319,6 @@ function createTower(options: TowerOptions = {}) {
       skillAnimUntil = elapsed + (options.skillAnimMs ?? 0);
       skillCastSeq += 1;
     }
-    if (clearedAt !== null && !won) {
-      pressedAfterBoss.push(key);
-    }
     if (isDead() && elapsed >= (options.diesAfterMs ?? 0) + REACTION_MS) {
       pressedAfterDeath.push(key);
     }
@@ -320,7 +331,14 @@ function createTower(options: TowerOptions = {}) {
       isGrounded = false;
       verticalSpeed = GRAVITY * APEX_SECONDS;
     }
-    if (key === movement.down && isGrounded && y > 0.31) {
+    const isOnPortal =
+      clearedAt !== null &&
+      isGrounded &&
+      Math.abs(x - portal().x) <= PORTAL_REACH_X &&
+      Math.abs(y - portal().y) < 0.01;
+    if (key === movement.down && isOnPortal) {
+      enteredPortalAt ??= elapsed;
+    } else if (key === movement.down && isGrounded && y > 0.31) {
       isGrounded = false;
       droppedFrom = y;
     }
@@ -411,7 +429,9 @@ function createTower(options: TowerOptions = {}) {
     getSnapshot: snapshot,
     getLivingMonstersForCurrentStage: () => monsters().filter((m) => m.hp > 0),
     getPortalForCurrentStage: () =>
-      clearedAt === null ? null : { x: 4, y: 1.1, gate: false, stage },
+      clearedAt === null || stage === floors.length - 1
+        ? null
+        : { ...portal(), gate: false, stage },
     resetMatchState: () => {},
     waitFor: async (
       predicate: (snap: ReturnType<typeof snapshot>) => boolean,
@@ -435,7 +455,6 @@ function createTower(options: TowerOptions = {}) {
     casts,
     profile: character.combatProfile,
     clearedFloors,
-    pressedAfterBoss,
     pressedAfterDeath,
     isBackInRoom: () => !isInMatch,
   };
@@ -559,15 +578,18 @@ describe("Torre da Extincao: andares", () => {
     });
   }
 
-  it("espera a passagem automatica sem andar ate o portal anunciado", async () => {
-    const floor = oneBossFloor({ x: 1, y: 0.3 }, { x: 1.4, y: 0.3 });
-    const tower = createTower({ floors: [floor, floor] });
+  it("sobe ate o portal anunciado e aperta baixo para passar de andar", async () => {
+    const first: Floor = {
+      ...oneBossFloor({ x: 1, y: 0.3 }, { x: 1.4, y: 0.3 }),
+      portal: { x: 2, y: 1.1 },
+    };
+    const last = oneBossFloor({ x: 1, y: 0.3 }, { x: 1.4, y: 0.3 });
+    const tower = createTower({ floors: [first, last] });
 
     const result = await runTower(tower);
 
     assert.equal(result.outcome, RunOutcome.Victory);
     assert.deepEqual(tower.clearedFloors, [0, 1]);
-    assert.deepEqual(tower.pressedAfterBoss, []);
   });
 
   // Lisnar's Prayer revives through a key press, so a dead character gets none.
@@ -760,18 +782,20 @@ describe("Torre da Extincao: Gadosen", () => {
     assert.ok(potion.y > 1.4, `pocao so depois de descer (y=${potion.y})`);
   });
 
-  it("nos outros bosses mantem o intervalo entre skills", async () => {
+  // Seen in the real game: the skill on G kept failing and the others sat ready.
+  it("na Cazeaje usa as outras 4 skills mesmo com a do G falhando", async () => {
     const tower = createTower({
-      floors: [standingBoss(867)],
-      skillAnimMs: 300,
-      stopAfterMs: OBSERVATION_MS,
+      floors: [standingBoss(877)],
+      castableKeys: ["KeyA", "KeyS", "KeyD", "KeyB"],
+      stopAfterMs: 30_000,
     });
 
     await runTower(tower);
 
-    const [first, second] = tower.casts;
-    assert.ok(first && second);
-    assert.ok(second.at - first.at >= 1_100);
+    assert.deepEqual(
+      [...new Set(tower.casts.map((cast) => cast.key))].sort(),
+      ["KeyA", "KeyB", "KeyD", "KeyS"],
+    );
   });
 
   it("registra cada petrificacao uma unica vez no console", async (t) => {
