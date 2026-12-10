@@ -511,6 +511,41 @@ describe("Ticket 01: Difficulty selection across Electron 1280x720 and external 
     }
   });
 
+  for (const preset of [DifficultyPreset.Master, DifficultyPreset.AutoMaster]) {
+    it(`does not downgrade when the game never confirms a lock (${preset})`, async () => {
+      const page = await browser.newPage({
+        viewport: { width: 1280, height: 720 },
+      });
+      try {
+        await page.setContent(
+          buildGameRoomHtml({
+            viewportWidth: 1280,
+            viewportHeight: 720,
+            includeRoomDom: false,
+            delayDifUpdateMs: 60_000,
+          }),
+        );
+
+        const ctx = createBrowserBackedContext(page, preset);
+        await assert.rejects(
+          configureRoomBeforeStart(ctx, "Berkas", WorkflowName.Berkas, {
+            difficultyConfirmTimeoutMs: 100,
+          }),
+          /nao confirmada/,
+        );
+
+        const clickedDifs = await page.evaluate(() =>
+          (
+            window as unknown as { __clickLog: Array<{ dif: number }> }
+          ).__clickLog.map((c) => c.dif),
+        );
+        assert.deepEqual(clickedDifs, [4, 4, 4]);
+      } finally {
+        await page.close();
+      }
+    });
+  }
+
   it("dismisses the game's unlock notice modal and falls back when a coordinate click hits a genuinely locked difficulty", async () => {
     const page = await browser.newPage({
       viewport: { width: 1280, height: 633 },

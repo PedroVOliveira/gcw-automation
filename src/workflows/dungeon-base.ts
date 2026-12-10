@@ -26,6 +26,7 @@ const SLOT_CLOSE_POLL_INTERVAL_MS = 80;
 const SLOT_CLOSE_RETRY_DELAY_MS = 150;
 const DIFFICULTY_CHANGE_TIMEOUT_MS = 1_200;
 const DIFFICULTY_CHANGE_POLL_INTERVAL_MS = 60;
+const DIFFICULTY_MAX_ATTEMPTS = 3;
 
 export async function clickLogicalPoint(
   page: Page,
@@ -276,7 +277,7 @@ export async function prepareDungeonRoom(
 type FixedDifficultyKey = keyof typeof BERKAS_CONSTANTS.difficultyButtons;
 
 type DomDifficultyClickResult = "clicked" | "disabled" | "not-found";
-type DifficultySelectionResult = "selected" | "disabled" | "not-confirmed";
+type DifficultySelectionResult = "selected" | "disabled" | "aborted";
 
 const DIFFICULTY_DOM_SPEC: Record<
   FixedDifficultyKey,
@@ -445,27 +446,41 @@ async function selectSingleDifficulty(
   const pollIntervalMs =
     options.difficultyPollIntervalMs ?? DIFFICULTY_CHANGE_POLL_INTERVAL_MS;
 
-  const domResult = await tryClickDifficultyDom(page, key);
-  if (domResult === "disabled") {
-    return "disabled";
+  // Only the game may declare a difficulty locked (disabled control or unlock
+  // notice). A missed or slow click is retried and never downgrades.
+  for (let attempt = 1; attempt <= DIFFICULTY_MAX_ATTEMPTS; attempt += 1) {
+    if (ctx.isAborted()) {
+      return "aborted";
+    }
+    await dismissNoticeModalIfPresent(ctx);
+
+    const domResult = await tryClickDifficultyDom(page, key);
+    if (domResult === "disabled") {
+      return "disabled";
+    }
+    if (domResult === "not-found") {
+      await clickGameScreenPoint(
+        page,
+        target.gcscreenX,
+        target.gcscreenY,
+        target,
+      ).catch(() => {});
+    }
+
+    if (await waitForDifficultyChange(ctx, target.dif, timeoutMs, pollIntervalMs)) {
+      return "selected";
+    }
+    if (await dismissNoticeModalIfPresent(ctx)) {
+      return "disabled";
+    }
   }
 
-  if (domResult === "not-found") {
-    await clickGameScreenPoint(
-      page,
-      target.gcscreenX,
-      target.gcscreenY,
-      target,
-    ).catch(() => {});
+  if (ctx.isAborted()) {
+    return "aborted";
   }
-
-  const confirmed = await waitForDifficultyChange(
-    ctx,
-    target.dif,
-    timeoutMs,
-    pollIntervalMs,
+  throw new Error(
+    `Selecao da dificuldade "${key}" nao confirmada apos ${DIFFICULTY_MAX_ATTEMPTS} tentativas.`,
   );
-  return confirmed ? "selected" : "not-confirmed";
 }
 
 function buildFallbackOrderFrom(
@@ -480,7 +495,6 @@ function buildFallbackOrderFrom(
 
 async function dismissNoticeModalIfPresent(
   ctx: WorkflowExecutionContext,
-  forceKeyDismiss = false,
 ): Promise<boolean> {
   const { page } = ctx;
   const confirmButtons = page.locator("button, div.gw, [role='button']", {
@@ -504,7 +518,7 @@ async function dismissNoticeModalIfPresent(
     )
     .catch(() => false);
 
-  if (hasNoticeText || forceKeyDismiss) {
+  if (hasNoticeText) {
     await page.keyboard.press("Enter").catch(() => {});
     await page.waitForTimeout(180);
     await page.keyboard.press("Escape").catch(() => {});
@@ -541,7 +555,6 @@ async function selectProgressiveDifficulty(
       return;
     }
 
-    await dismissNoticeModalIfPresent(ctx);
     const result = await selectSingleDifficulty(ctx, key, options);
     if (result === "selected") {
       console.log(
@@ -549,8 +562,6 @@ async function selectProgressiveDifficulty(
       );
       return;
     }
-
-    await dismissNoticeModalIfPresent(ctx, result === "not-confirmed");
   }
 }
 
@@ -811,8 +822,7 @@ export async function configureRoomBeforeStart(
     console.log(`[${label}] Selecionando dificuldade "${difficulty}"...`);
     const result = await selectSingleDifficulty(ctx, difficulty, options);
 
-    if (result !== "selected") {
-      await dismissNoticeModalIfPresent(ctx, result === "not-confirmed");
+    if (result === "disabled") {
       console.log(
         `[${label}] Dificuldade "${difficulty}" nao liberada para este Character! Ativando progressao automatica...`,
       );
