@@ -22,6 +22,7 @@ import {
   type Keybindings,
   type Workflow,
 } from "../core/domain.js";
+import { buildSetGameAudioScript } from "../core/game-audio.js";
 import { StateSensor } from "../core/state-sensor.js";
 import {
   DEFAULT_USER_SETTINGS,
@@ -262,6 +263,14 @@ async function listArtifacts(): Promise<
   }
 }
 
+function hasAudioPatch(body: unknown): boolean {
+  return (
+    body !== null &&
+    typeof body === "object" &&
+    ("audioVolume" in body || "audioMuted" in body)
+  );
+}
+
 export function createUiApp(options: UiServerOptions = {}): UiApp {
   const sseClients = new Set<ServerResponse>();
   let mode: ControllerMode = "idle";
@@ -273,6 +282,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   let pendingConfig: UiAutomationRequest | null = null;
   let activeSessionIsEmbedded = false;
   let activeSensor: StateSensor | null = null;
+  let externalGamePage: Page | null = null;
   let executionPhase: "idle" | "preparing" | "in-run" = "idle";
   const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
@@ -367,6 +377,25 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       ? { recordingsDir: path.join(options.dataDir, "recordings") }
       : {};
 
+  // The embedded view gets its audio from the Electron main process; only the
+  // external browser needs it applied through Playwright.
+  const applyAudioToExternalGame = async (): Promise<void> => {
+    const page = externalGamePage;
+    if (!page) {
+      return;
+    }
+    try {
+      const { audioVolume, audioMuted } = await loadUserSettings(options.dataDir);
+      const script = buildSetGameAudioScript(audioVolume, audioMuted);
+      // Init scripts run in order on each load, so the latest values win.
+      await page.addInitScript(script);
+      await page.evaluate(script);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`Nao foi possivel aplicar o audio do jogo: ${message}`);
+    }
+  };
+
   async function openDefaultSession(): Promise<AutomationBrowserSession> {
     const session = await openBrowserSession();
     const sensor = new StateSensor(session.page);
@@ -392,6 +421,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       : await openDefaultSession();
     activeSessionIsEmbedded = Boolean(session.isEmbedded);
     activeSensor = session.sensor;
+    externalGamePage = session.isEmbedded ? null : session.page;
+    await applyAudioToExternalGame();
 
     let autoRecorder: SessionRecorder | null = null;
     if (isDevMode && request.recordTelemetry) {
@@ -545,6 +576,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       activeSensor = null;
       executionPhase = "idle";
       activeSessionIsEmbedded = false;
+      externalGamePage = null;
       await session.close().catch(() => {});
     }
   }
@@ -727,6 +759,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
       try {
         const settings = await updateUserSettings(body, options.dataDir);
+        if (hasAudioPatch(body)) {
+          await applyAudioToExternalGame();
+        }
         sendJson(res, 200, { settings });
       } catch (error: unknown) {
         if (error instanceof UserSettingsValidationError) {

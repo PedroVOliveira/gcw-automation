@@ -343,6 +343,20 @@
         gap: 8px;
         flex: 0 0 auto;
       }
+      .game-audio {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .game-audio input[type="range"] {
+        width: 84px;
+        accent-color: var(--gold-light);
+      }
+      .game-audio output {
+        min-width: 4ch;
+        font-size: 12px;
+        text-align: right;
+      }
       .btn-stage-control {
         padding: 5px 11px;
         border-radius: 7px;
@@ -1396,6 +1410,26 @@
               </div>
             </div>
             <div class="telemetry-controls">
+              <div class="game-audio">
+                <button
+                  id="muteGameBtn"
+                  type="button"
+                  class="btn-stage-control"
+                  aria-pressed="false"
+                >
+                  Mutar
+                </button>
+                <input
+                  id="gameVolumeSlider"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="100"
+                  aria-label="Volume do jogo"
+                />
+                <output id="gameVolumeValue" for="gameVolumeSlider">100%</output>
+              </div>
               <button
                 id="reloadGameBtn"
                 type="button"
@@ -1611,6 +1645,12 @@
         "gameStageElectronBackdrop",
       );
       const reloadGameBtn = document.getElementById("reloadGameBtn");
+      const muteGameBtn = document.getElementById("muteGameBtn");
+      const gameVolumeSlider = document.getElementById("gameVolumeSlider");
+      const gameVolumeValue = document.getElementById("gameVolumeValue");
+      const AUDIO_SAVE_DEBOUNCE_MS = 150;
+      const gameAudio = { volume: 100, muted: false };
+      let audioSaveTimer = null;
       const openGameDevToolsBtn = document.getElementById("openGameDevToolsBtn");
       const desktopBridge =
         window.gcwDesktop && window.gcwDesktop.isElectron
@@ -2335,6 +2375,49 @@
         }
       }
 
+      function renderGameAudio() {
+        gameVolumeSlider.value = String(gameAudio.volume);
+        gameVolumeValue.textContent = `${gameAudio.volume}%`;
+        muteGameBtn.textContent = gameAudio.muted ? "Desmutar" : "Mutar";
+        muteGameBtn.setAttribute("aria-pressed", String(gameAudio.muted));
+      }
+
+      async function saveGameAudio() {
+        try {
+          const res = await fetch("/api/settings", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              audioVolume: gameAudio.volume,
+              audioMuted: gameAudio.muted,
+            }),
+          });
+          if (!res.ok) {
+            appendLog("warn", "Não foi possível salvar o áudio do jogo.");
+          }
+        } catch {
+          appendLog("warn", "Erro de conexão ao salvar o áudio do jogo.");
+        }
+      }
+
+      function changeGameAudio(patch) {
+        Object.assign(gameAudio, patch);
+        renderGameAudio();
+        if (desktopBridge) {
+          desktopBridge.setGameAudio({ ...gameAudio });
+        }
+        clearTimeout(audioSaveTimer);
+        audioSaveTimer = setTimeout(saveGameAudio, AUDIO_SAVE_DEBOUNCE_MS);
+      }
+
+      muteGameBtn.onclick = () => {
+        changeGameAudio({ muted: !gameAudio.muted });
+      };
+
+      gameVolumeSlider.oninput = () => {
+        changeGameAudio({ volume: Number(gameVolumeSlider.value) });
+      };
+
       async function saveSettings() {
         if (!settingsLoaded) {
           return;
@@ -2397,6 +2480,11 @@
             stopOnFailureCheckbox.checked = Boolean(s.stopOnFailure);
             retriesInput.disabled = stopOnFailureCheckbox.checked;
             tutorialSeen = Boolean(s.tutorialSeen);
+            if (typeof s.audioVolume === "number") {
+              gameAudio.volume = s.audioVolume;
+            }
+            gameAudio.muted = Boolean(s.audioMuted);
+            renderGameAudio();
           }
         } catch {
           applyDevMode(false);
