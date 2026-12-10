@@ -37,7 +37,18 @@ export class BerkasWorkflow implements Workflow {
     combat.resetCooldowns();
 
     try {
-      await prepareAndStartMatchIfNeeded(ctx, LABEL, this.name);
+      const isInMatch = await prepareAndStartMatchIfNeeded(
+        ctx,
+        LABEL,
+        this.name,
+      );
+      if (!isInMatch) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log("[Berkas] Stage 0: correndo para o portal...");
       await this.crossStageZeroPortal(ctx, combat);
       console.log("[Berkas] Stage 1: descendo pelo segundo portal...");

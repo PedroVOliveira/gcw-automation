@@ -52,7 +52,18 @@ export class AltarWorkflow implements Workflow {
     combat.resetCooldowns();
 
     try {
-      await prepareAndStartMatchIfNeeded(ctx, LABEL, this.name);
+      const isInMatch = await prepareAndStartMatchIfNeeded(
+        ctx,
+        LABEL,
+        this.name,
+      );
+      if (!isInMatch) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       console.log(`[${LABEL}] Limpando stages ate o boss...`);
       const outcome = await this.clearAllStages(ctx, combat);
 

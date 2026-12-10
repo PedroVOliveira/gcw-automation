@@ -617,10 +617,9 @@ describe("Ticket 02: Real-time EXECUÇÃO ATUAL badge sync", () => {
       await assertBadgeTarget(page, WorkflowName.Calnat, "ronan");
 
       // Stop cleanly -> returns to idle -> badge resets
+      // Stop outside a match ends the session without starting run 2 (ADR 0005).
       await page.locator("#stopBtn").click();
       prepare2.release();
-      const run2 = await harness.waitForNextRun();
-      run2.finish({ outcome: RunOutcome.Victory, durationMs: 100 });
       await assertBadgeIdle(page);
     } finally {
       cleanupSse();

@@ -179,6 +179,7 @@ export enum RunOutcome {
   Defeat = "defeat",
   Failed = "failed",
   Aborted = "aborted",
+  PreMatchInterrupted = "pre-match-interrupted",
 }
 
 export enum RecordingEventType {

@@ -44,7 +44,18 @@ export class CalnatWorkflow implements Workflow {
     combat.resetCooldowns();
 
     try {
-      await prepareAndStartMatchIfNeeded(ctx, LABEL, this.name);
+      const isInMatch = await prepareAndStartMatchIfNeeded(
+        ctx,
+        LABEL,
+        this.name,
+      );
+      if (!isInMatch) {
+        return {
+          outcome: RunOutcome.PreMatchInterrupted,
+          durationMs: Date.now() - startedAt,
+          reason: "Interrompido antes do inicio da partida",
+        };
+      }
       const outcome = await this.runCalnatLoop(ctx, combat);
 
       if (outcome !== RunOutcome.Victory) {

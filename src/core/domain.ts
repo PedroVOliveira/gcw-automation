@@ -127,6 +127,7 @@ export interface WorkflowExecutionContext {
   readonly character: Character;
   readonly difficulty: DifficultyPreset;
   readonly isAborted: () => boolean;
+  readonly isPreMatchInterrupted?: () => boolean;
 }
 
 export interface SingleRunResult {

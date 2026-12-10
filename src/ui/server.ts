@@ -272,8 +272,17 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   let activeConfig: UiAutomationRequest | null = null;
   let pendingConfig: UiAutomationRequest | null = null;
   let activeSessionIsEmbedded = false;
+  let activeSensor: StateSensor | null = null;
+  let executionPhase: "idle" | "preparing" | "in-run" = "idle";
   const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
+
+  const isCurrentlyInMatch = (): boolean => {
+    if (activeSensor && typeof activeSensor.getSnapshot === "function") {
+      return Boolean(activeSensor.getSnapshot().isInMatch);
+    }
+    return executionPhase === "in-run";
+  };
 
   const broadcast = (payload: Record<string, unknown>): void => {
     const frame = `data: ${JSON.stringify(payload)}\n\n`;
@@ -382,6 +391,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       ? await options.createSession(request, control)
       : await openDefaultSession();
     activeSessionIsEmbedded = Boolean(session.isEmbedded);
+    activeSensor = session.sensor;
 
     let autoRecorder: SessionRecorder | null = null;
     if (isDevMode && request.recordTelemetry) {
@@ -439,9 +449,18 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
             shouldStopAfterRun: control.shouldStopAfterRun,
             onRunBoundary: control.onRunBoundary,
             onEvent: control.emitProgress,
+            isPreMatchInterrupted: () =>
+              aborted ||
+              stopAfterRunRequested ||
+              pauseRequested ||
+              pendingConfig !== null,
+            onPhaseChange: (phase) => {
+              executionPhase = phase;
+            },
           },
         );
 
+        const previousCompletedRunsForTarget = completedRunsForTarget;
         completedRunsForTarget = summary.completedRuns;
 
         if (aborted || stopAfterRunRequested) {
@@ -508,8 +527,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           console.log(
             `Aplicando ajustes de execucao (${nextRequest.workflow} · ${nextRequest.characterId}) sem retornar ao lobby...`,
           );
+          const ranCompletedRun =
+            summary.completedRuns > previousCompletedRunsForTarget;
           skipInitialPrepareRoom =
-            summary.defeats === 0 && summary.failures === 0;
+            ranCompletedRun && summary.defeats === 0 && summary.failures === 0;
         }
 
         currentRequest = nextRequest;
@@ -521,6 +542,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           `Telemetria salva (${meta.eventCount} eventos, ${meta.screenshotCount} screenshots) em: ${autoRecorder.getOutputDir()}`,
         );
       }
+      activeSensor = null;
+      executionPhase = "idle";
       activeSessionIsEmbedded = false;
       await session.close().catch(() => {});
     }
@@ -539,6 +562,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     pauseWaiter = null;
     activeConfig = request;
     pendingConfig = null;
+    executionPhase = "preparing";
     setMode("running");
     broadcast({
       kind: "config",
@@ -559,6 +583,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       pauseRequested = false;
       activeConfig = null;
       pendingConfig = null;
+      activeSensor = null;
+      executionPhase = "idle";
       resolvePauseWaiter("stop");
       setMode("idle");
     }
@@ -807,7 +833,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       }
       pauseRequested = true;
       setMode("pausing");
-      console.log("Pausa agendada para o fim da run atual...");
+      console.log(
+        isCurrentlyInMatch()
+          ? "Pausa agendada para o fim da run atual..."
+          : "Pausa solicitada fora de partida. Pausando imediatamente...",
+      );
       sendJson(res, 200, { ok: true, mode });
       return;
     }
@@ -941,6 +971,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         console.log(
           "Alteracoes de configuracao salvas. Clique em Retomar para aplicar.",
         );
+      } else if (!isCurrentlyInMatch()) {
+        console.log(
+          "Alteracoes de configuracao aplicadas imediatamente (fora de partida)...",
+        );
       } else {
         console.log(
           "Alteracoes de configuracao agendadas para a proxima run...",
@@ -983,7 +1017,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         stopAfterRunRequested = true;
         pauseRequested = false;
         setMode("stopping");
-        console.log("Parada graciosa agendada para o fim da run atual...");
+        console.log(
+          isCurrentlyInMatch()
+            ? "Parada graciosa agendada para o fim da run atual..."
+            : "Parada graciosa solicitada fora de partida. Encerrando imediatamente...",
+        );
         sendJson(res, 200, { ok: true, mode });
         return;
       }
