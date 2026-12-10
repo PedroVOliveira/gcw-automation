@@ -23,6 +23,10 @@ import type {
 } from "../core/state-sensor.js";
 
 const ROOM_WAIT_TIMEOUT_MS = 90_000;
+const ROOM_LIST_SETTLE_MS = 800;
+const ROOM_CREATION_SETTLE_MS = 1_200;
+const CREATE_ROOM_TEXT = "Create room";
+const LOCALIZED_CREATE_ROOM_PATTERN = /Create room|Criar sala/i;
 const SLOT_CLOSE_MAX_PASSES = 3;
 const SLOT_CLOSE_CONFIRM_TIMEOUT_MS = 1_200;
 const SLOT_CLOSE_POLL_INTERVAL_MS = 80;
@@ -270,27 +274,50 @@ async function clickScreenSpot(page: Page, spot: ScreenSpot): Promise<void> {
   ).catch(() => {});
 }
 
-async function openSpecialMissions(
+/** How a room is created once the lobby is open. */
+interface RoomCreationFlow {
+  /** Clicked in order to reach the dungeon list when the row is not on screen. */
+  readonly listSpots: readonly ScreenSpot[];
+  readonly createButtonText: string | RegExp;
+  /** Confirms the dialog that "Create room" opens, when there is one. */
+  readonly confirmSpot?: ScreenSpot;
+}
+
+const DIRECT_CREATION: RoomCreationFlow = {
+  listSpots: [],
+  createButtonText: CREATE_ROOM_TEXT,
+};
+
+const SPECIAL_MISSION_CREATION: RoomCreationFlow = {
+  listSpots: [
+    SPECIAL_MISSION_SPOTS.dungeonTab,
+    SPECIAL_MISSION_SPOTS.specialMissions,
+  ],
+  createButtonText: LOCALIZED_CREATE_ROOM_PATTERN,
+  confirmSpot: SPECIAL_MISSION_SPOTS.confirmCreate,
+};
+
+async function openDungeonList(
   ctx: WorkflowExecutionContext,
+  spots: readonly ScreenSpot[],
 ): Promise<void> {
   const { page } = ctx;
   const shouldStop = (): boolean => isPreMatchStopped(ctx);
-  const { dungeonTab, specialMissions } = SPECIAL_MISSION_SPOTS;
 
-  for (const spot of [dungeonTab, specialMissions]) {
+  for (const spot of spots) {
     if (shouldStop()) {
       return;
     }
     await clickScreenSpot(page, spot);
-    if (await waitInterruptible(page, 800, shouldStop)) {
+    if (await waitInterruptible(page, ROOM_LIST_SETTLE_MS, shouldStop)) {
       return;
     }
   }
 }
 
 export interface PrepareRoomOptions {
-  // Opens the Special Mission list when the dungeon row is not on screen and
-  // confirms the dialog that "Create room" opens.
+  // For dungeons under Special Mission: opens that list when the row is not on
+  // screen, accepts "Create room" in Portuguese too and confirms its dialog.
   readonly throughSpecialMissions?: boolean;
 }
 
@@ -375,38 +402,34 @@ export async function prepareDungeonRoom(
   const dungeonRow = page
     .locator("div.gspecial-row", { hasText: rowTextPattern })
     .first();
-  if (
-    options.throughSpecialMissions &&
-    !(await dungeonRow.isVisible().catch(() => false))
-  ) {
-    await openSpecialMissions(ctx);
+  const creation = options.throughSpecialMissions
+    ? SPECIAL_MISSION_CREATION
+    : DIRECT_CREATION;
+  if (!(await dungeonRow.isVisible().catch(() => false))) {
+    await openDungeonList(ctx, creation.listSpots);
   }
   if (await dungeonRow.isVisible().catch(() => false)) {
     if (shouldStop()) {
       return;
     }
     await dungeonRow.click().catch(() => {});
-    if (await waitInterruptible(page, 800, shouldStop)) {
+    if (await waitInterruptible(page, ROOM_LIST_SETTLE_MS, shouldStop)) {
       return;
     }
     const createBtn = page
-      .locator("div.gw.btn", {
-        hasText: options.throughSpecialMissions
-          ? /Create room|Criar sala/i
-          : "Create room",
-      })
+      .locator("div.gw.btn", { hasText: creation.createButtonText })
       .first();
     if (await createBtn.isVisible().catch(() => false)) {
       if (shouldStop()) {
         return;
       }
       await createBtn.click().catch(() => {});
-      if (await waitInterruptible(page, 1_200, shouldStop)) {
+      if (await waitInterruptible(page, ROOM_CREATION_SETTLE_MS, shouldStop)) {
         return;
       }
-      if (options.throughSpecialMissions) {
-        await clickScreenSpot(page, SPECIAL_MISSION_SPOTS.confirmCreate);
-        if (await waitInterruptible(page, 1_200, shouldStop)) {
+      if (creation.confirmSpot) {
+        await clickScreenSpot(page, creation.confirmSpot);
+        if (await waitInterruptible(page, ROOM_CREATION_SETTLE_MS, shouldStop)) {
           return;
         }
       }

@@ -116,6 +116,9 @@ export const DUNGEON_KEYS = {
   extinction: "extinction",
 } as const;
 
+export const EXTINCTION_NAME_PATTERN =
+  /Tower of Disappearance|Torre da Extin[cç][aã]o/i;
+
 export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
   readonly [dungeonKey: string, pattern: RegExp]
 > = [
@@ -124,7 +127,7 @@ export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
   [DUNGEON_KEYS.furnace, /Fornalha|Furnace|Crucible/i],
   [DUNGEON_KEYS.trialForest, /Floresta do Desafio|Trial Forest/i],
   [DUNGEON_KEYS.calnat, /Calnat|Cathal|Explos/i],
-  [DUNGEON_KEYS.extinction, /Tower of Disappearance|Torre da Extin[cç][aã]o/i],
+  [DUNGEON_KEYS.extinction, EXTINCTION_NAME_PATTERN],
 ];
 
 export const CALNAT_CONSTANTS = {

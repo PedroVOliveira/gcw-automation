@@ -3,6 +3,7 @@ import {
   BERKAS_CONSTANTS,
   DUNGEON_KEYS,
   EXTINCTION_CONSTANTS,
+  EXTINCTION_NAME_PATTERN,
   RunOutcome,
   WorkflowName,
 } from "../core/constants.js";
@@ -64,7 +65,7 @@ export class ExtinctionWorkflow implements Workflow {
       ctx,
       DUNGEON_KEYS.extinction,
       LABEL,
-      /Tower of Disappearance|Torre da Extin[cç][aã]o/i,
+      EXTINCTION_NAME_PATTERN,
       { throughSpecialMissions: true },
     );
   }
