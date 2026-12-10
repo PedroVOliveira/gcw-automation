@@ -39,7 +39,7 @@ export class BerkasWorkflow implements Workflow {
     combat.resetCooldowns();
 
     try {
-      await configureRoomBeforeStart(ctx, LABEL);
+      await configureRoomBeforeStart(ctx, LABEL, this.name);
       console.log("[Berkas] Iniciando partida na sala...");
       await startMatchFromRoom(ctx, LABEL);
       console.log("[Berkas] Stage 0: correndo para o portal...");
