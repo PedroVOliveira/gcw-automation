@@ -23,6 +23,8 @@ interface Foe extends Point {
   readonly maxHp: number;
   /** The floor ends when every boss on it is dead. */
   readonly isBoss?: boolean;
+  /** Keeps the foe alive for tests that watch which keys are pressed. */
+  readonly isUnkillable?: boolean;
 }
 
 interface Floor {
@@ -104,13 +106,28 @@ const HIT_RANGE_Y = 0.15;
 const STAGE_TRANSITION_MS = 1_500;
 const SIMULATION_LIMIT_MS = 180_000;
 
-const ATTACK_KEYS = new Set(["KeyZ", "KeyG", "KeyD", "KeyB", "KeyS"]);
+const SKILL_KEYS = new Set(["KeyG", "KeyD", "KeyB", "KeyS"]);
+const ATTACK_KEYS = new Set(["KeyZ", ...SKILL_KEYS]);
 
 interface TowerOptions {
   readonly floors?: readonly Floor[];
   /** The floor the character is already on; its index picks the game map. */
   readonly startStage?: number;
   readonly diesAfterMs?: number;
+  /** How long the game stays in a skill animation, ignoring other skills. */
+  readonly skillAnimMs?: number;
+  readonly hp?: number;
+  readonly petrifiedWindows?: ReadonlyArray<
+    readonly [fromMs: number, toMs: number]
+  >;
+  readonly stopAfterMs?: number;
+}
+
+interface KeyPress {
+  readonly key: string;
+  readonly at: number;
+  readonly x: number;
+  readonly y: number;
 }
 
 // Observed in the defeat recording: the game ends the run by itself.
@@ -127,6 +144,11 @@ function createTower(options: TowerOptions = {}) {
   const hitIds: number[] = [];
   const clearedFloors: number[] = [];
   const releasedAt = new Map<string, number>();
+  const presses: KeyPress[] = [];
+  const casts: KeyPress[] = [];
+  let skillAnim = "";
+  let skillAnimUntil = 0;
+  let skillCastSeq = 0;
   let elapsed = 0;
   let stage = options.startStage ?? 0;
   let x = 0;
@@ -164,7 +186,9 @@ function createTower(options: TowerOptions = {}) {
   enterFloor();
 
   const isOver = ([, fromX, toX]: Platform): boolean => x >= fromX && x <= toX;
-  const isAlive = (index: number): boolean => (hits[index] ?? 0) < HITS_TO_KILL;
+  const isAlive = (index: number): boolean =>
+    floor().foes[index]?.isUnkillable === true ||
+    (hits[index] ?? 0) < HITS_TO_KILL;
 
   const step = (): void => {
     elapsed += STEP_MS;
@@ -245,6 +269,13 @@ function createTower(options: TowerOptions = {}) {
   };
 
   const press = (key: string): void => {
+    presses.push({ key, at: elapsed, x, y });
+    if (SKILL_KEYS.has(key) && elapsed >= skillAnimUntil) {
+      casts.push({ key, at: elapsed, x, y });
+      skillAnim = `skill_elesis1_${key}`;
+      skillAnimUntil = elapsed + (options.skillAnimMs ?? 0);
+      skillCastSeq += 1;
+    }
     if (clearedAt !== null && !won) {
       pressedAfterBoss.push(key);
     }
@@ -316,6 +347,16 @@ function createTower(options: TowerOptions = {}) {
       maxHp: foe.maxHp,
     }));
 
+  const playerAnim = (): string => {
+    const isPetrified = options.petrifiedWindows?.some(
+      ([fromMs, toMs]) => elapsed >= fromMs && elapsed < toMs,
+    );
+    if (isPetrified) {
+      return "common_stonecurse";
+    }
+    return elapsed < skillAnimUntil ? skillAnim : "elesis_wait";
+  };
+
   const snapshot = () => ({
     isInMatch,
     isInLobby: !isInMatch,
@@ -325,14 +366,14 @@ function createTower(options: TowerOptions = {}) {
     room: isInMatch ? null : { dungeon: "extinction", state: "waiting" },
     stage,
     mp: 4,
-    skillCastSeq: 0,
+    skillCastSeq,
     player: {
       x,
       y,
       facingRight,
-      hp: isDead() ? 0 : 4_702,
+      hp: isDead() ? 0 : (options.hp ?? 4_702),
       maxHp: 4_702,
-      anim: "elesis_wait",
+      anim: playerAnim(),
       stage,
     },
   });
@@ -353,13 +394,17 @@ function createTower(options: TowerOptions = {}) {
     sensor,
     character,
     difficulty: DifficultyPreset.Heroic,
-    isAborted: () => elapsed >= SIMULATION_LIMIT_MS,
+    isAborted: () =>
+      elapsed >= (options.stopAfterMs ?? SIMULATION_LIMIT_MS),
   };
 
   return {
     ctx,
     held,
     hitIds,
+    presses,
+    casts,
+    profile: character.combatProfile,
     clearedFloors,
     pressedAfterBoss,
     pressedAfterDeath,
@@ -504,4 +549,161 @@ describe("Torre da Extincao: andares", () => {
     assert.equal(result.outcome, RunOutcome.Victory);
     assert.deepEqual([...new Set(tower.hitIds)], [866]);
   });
+});
+
+/** A boss that survives the test, next to the spawn. */
+function standingBoss(monsterId: number): Floor {
+  return {
+    platforms: MAP_01,
+    spawn: { x: 1, y: 0.3 },
+    foes: [
+      {
+        id: monsterId,
+        x: 1.3,
+        y: 0.3,
+        maxHp: 337_021,
+        isBoss: true,
+        isUnkillable: true,
+      },
+    ],
+  };
+}
+
+const OBSERVATION_MS = 6_000;
+// Longer than a tick plus the taps in it, shorter than any artificial wait.
+const BACK_TO_BACK_MS = 600;
+
+describe("Torre da Extincao: Gadosen", () => {
+  it("usa as skills prontas em sequencia, sem espera entre elas", async () => {
+    const tower = createTower({
+      floors: [standingBoss(869)],
+      skillAnimMs: 300,
+      stopAfterMs: OBSERVATION_MS,
+    });
+
+    await runTower(tower);
+
+    const firstCasts = tower.casts.slice(0, 4);
+    assert.deepEqual(
+      firstCasts.map((cast) => cast.key),
+      ["KeyG", "KeyD", "KeyB", "KeyS"],
+    );
+    for (let i = 1; i < firstCasts.length; i += 1) {
+      const gap = (firstCasts[i]?.at ?? 0) - (firstCasts[i - 1]?.at ?? 0);
+      assert.ok(gap <= BACK_TO_BACK_MS, `skills a ${gap}ms uma da outra`);
+    }
+  });
+
+  it("chama o pet junto com a primeira skill", async () => {
+    const tower = createTower({
+      floors: [standingBoss(869)],
+      skillAnimMs: 300,
+      stopAfterMs: OBSERVATION_MS,
+    });
+
+    await runTower(tower);
+
+    const petAt = tower.presses.find((p) => p.key === "ShiftLeft")?.at;
+    assert.ok(petAt !== undefined, "pet nao foi usado");
+    assert.ok(petAt <= BACK_TO_BACK_MS, `pet so aos ${petAt}ms`);
+  });
+
+  it("nao aperta outra skill enquanto a animacao da anterior roda", async () => {
+    const skillAnimMs = 2_800;
+    const tower = createTower({
+      floors: [standingBoss(869)],
+      skillAnimMs,
+      stopAfterMs: 3 * skillAnimMs,
+    });
+
+    await runTower(tower);
+
+    const skillPresses = tower.presses.filter((p) => SKILL_KEYS.has(p.key));
+    assert.deepEqual(skillPresses, tower.casts);
+    const [first, second] = tower.casts;
+    assert.ok(first && second);
+    const gap = second.at - first.at;
+    assert.ok(gap <= skillAnimMs + BACK_TO_BACK_MS, `esperou ${gap}ms`);
+  });
+
+  it("usa pocao enquanto desce as plataformas ate ele", async () => {
+    const tower = createTower({
+      floors: [
+        {
+          ...standingBoss(869),
+          platforms: MAP_02,
+          spawn: { x: 0.6, y: 1.5 },
+        },
+      ],
+      hp: 100,
+      stopAfterMs: OBSERVATION_MS,
+    });
+
+    await runTower(tower);
+
+    const potion = tower.presses.find(
+      (p) => p.key === tower.profile.hpPotionKey,
+    );
+    assert.ok(potion, "nenhuma pocao usada");
+    assert.ok(potion.y > 1.4, `pocao so depois de descer (y=${potion.y})`);
+  });
+
+  it("nos outros bosses mantem o intervalo entre skills", async () => {
+    const tower = createTower({
+      floors: [standingBoss(867)],
+      skillAnimMs: 300,
+      stopAfterMs: OBSERVATION_MS,
+    });
+
+    await runTower(tower);
+
+    const [first, second] = tower.casts;
+    assert.ok(first && second);
+    assert.ok(second.at - first.at >= 1_100);
+  });
+
+  it("registra cada petrificacao uma unica vez no console", async (t) => {
+    const log = t.mock.method(console, "log", () => {});
+    const tower = createTower({
+      floors: [standingBoss(869)],
+      petrifiedWindows: [
+        [1_000, 3_700],
+        [5_000, 7_700],
+      ],
+      stopAfterMs: 9_000,
+    });
+
+    await runTower(tower);
+
+    const petrifications = log.mock.calls.filter((call) =>
+      /petrificad/i.test(String(call.arguments[0])),
+    );
+    assert.equal(petrifications.length, 2);
+  });
+
+  for (const gadosenId of [869, 876]) {
+    it(`so ataca o Gadosen ${gadosenId} enquanto ele esta vivo`, async () => {
+      const tower = createTower({
+        floors: [
+          {
+            platforms: MAP_01,
+            spawn: { x: 0.25, y: 0.3 },
+            foes: [
+              // Stronger than the Gadosen and right on the way to it.
+              { id: 866, x: 0.5, y: 0.3, maxHp: 901_313 },
+              { id: gadosenId, x: 2, y: 0.3, maxHp: 337_021, isBoss: true },
+            ],
+          },
+        ],
+      });
+
+      const result = await runTower(tower);
+
+      assert.equal(result.outcome, RunOutcome.Victory);
+      assert.deepEqual(
+        tower.hitIds.slice(0, HITS_TO_KILL),
+        Array.from({ length: HITS_TO_KILL }, () => gadosenId),
+      );
+    });
+  }
 });

@@ -30,10 +30,21 @@ const DROP_COOLDOWN_MS = 450;
 // The game ends the run about 9s after a death.
 const DEFEAT_CONFIRM_MS = 12_000;
 
-/** Bosses of every variant outclass the other monsters in max HP. */
+function isGadosen(monster: MonsterSnapshot): boolean {
+  return EXTINCTION_CONSTANTS.gadosenMonsterIds.has(monster.monsterId);
+}
+
+/**
+ * The Gadosen comes before anything else. Elsewhere, bosses of every variant
+ * outclass the other monsters in max HP.
+ */
 function pickTarget(
   living: readonly MonsterSnapshot[],
 ): MonsterSnapshot | null {
+  const gadosen = living.find(isGadosen);
+  if (gadosen) {
+    return gadosen;
+  }
   return living
     .filter(
       (monster) =>
@@ -118,6 +129,7 @@ export class ExtinctionWorkflow implements Workflow {
     let lastDropAt = 0;
     let jumpingUntil = 0;
     let zeroHpSince: number | null = null;
+    let wasPetrified = false;
 
     while (Date.now() < deadline) {
       if (isAborted()) {
@@ -125,6 +137,13 @@ export class ExtinctionWorkflow implements Workflow {
       }
 
       const snap = sensor.getSnapshot();
+      const isPetrified =
+        snap.player?.anim === EXTINCTION_CONSTANTS.petrifiedAnim;
+      if (isPetrified && !wasPetrified) {
+        console.log(`[${LABEL}] Personagem petrificado pelo Gadosen.`);
+      }
+      wasPetrified = isPetrified;
+
       if (snap.won) {
         return RunOutcome.Victory;
       }
@@ -157,6 +176,12 @@ export class ExtinctionWorkflow implements Workflow {
 
       const { player } = snap;
       const target = pickTarget(sensor.getLivingMonstersForCurrentStage());
+      const isBurst = target !== null && isGadosen(target);
+      // The combat engine only drinks while fighting; against the Gadosen the
+      // MP has to be there on arrival.
+      if (isBurst) {
+        await combat.usePotionsIfNeeded(snap);
+      }
       // Steering during a jump would carry the character past the ledge.
       if (!player || !target || Date.now() < jumpingUntil) {
         await combat.releaseMovementKeys();
@@ -169,7 +194,11 @@ export class ExtinctionWorkflow implements Workflow {
       const step = nextRouteStep(platforms, player, target, attackRangeX);
       if (step.kind === "arrived") {
         // Level changes are the route's job, not the combat engine's.
-        await combat.tickAgainstTarget(snap, { x: target.x, y: player.y });
+        await combat.tickAgainstTarget(
+          snap,
+          { x: target.x, y: player.y },
+          { isBurst },
+        );
       } else if (
         await combat.moveTowardX(player.x, step.takeoffX, TAKEOFF_TOLERANCE_X)
       ) {

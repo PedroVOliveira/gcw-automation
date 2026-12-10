@@ -4,6 +4,9 @@ import type { GameStateSnapshot, StateSensor } from "./state-sensor.js";
 
 export interface CombatTickOptions {
   readonly allowSkills?: boolean;
+  // Casts as fast as the game accepts: no gap between skills, no skill held
+  // back for a stronger one and the pet alongside them.
+  readonly isBurst?: boolean;
 }
 
 export interface SpatialTarget {
@@ -44,6 +47,7 @@ export class CombatEngine {
   private lastMpPotionAt = 0;
   private lastZChargeAt = 0;
   private lastAnySkillAt = 0;
+  private castAnim: string | null = null;
 
   constructor(page: Page, profile: CombatProfile, sensor?: StateSensor) {
     this.page = page;
@@ -64,6 +68,7 @@ export class CombatEngine {
     this.lastMpPotionAt = 0;
     this.lastZChargeAt = 0;
     this.lastAnySkillAt = 0;
+    this.castAnim = null;
   }
 
   public async holdKey(code: string): Promise<void> {
@@ -232,12 +237,18 @@ export class CombatEngine {
     }
     this.climbingSince = null;
 
-    const canCastSkillNow =
+    const isBusy = BUSY_ANIM_PATTERN.test(player.anim);
+    if (options?.isBurst) {
+      if (allowSkills && !isBusy && !this.isStillCasting(player.anim)) {
+        if (await this.tryBurst(snapshot, now)) {
+          return;
+        }
+      }
+    } else if (
       allowSkills &&
-      !BUSY_ANIM_PATTERN.test(player.anim) &&
-      now - this.lastAnySkillAt >= GLOBAL_SKILL_GAP_MS;
-
-    if (canCastSkillNow) {
+      !isBusy &&
+      now - this.lastAnySkillAt >= GLOBAL_SKILL_GAP_MS
+    ) {
       const readyHeavyHotkey = this.pickReadySkill(now, 2.5);
       if (readyHeavyHotkey) {
         await this.tryCastHotkeySkill(readyHeavyHotkey, snapshot.skillCastSeq, now);
@@ -245,14 +256,9 @@ export class CombatEngine {
       }
 
       if (
-        this.profile.allowZChargeSkill &&
         !this.hasHeavySkillOffCooldown(now) &&
-        now - this.lastZChargeAt >= this.profile.zChargeCooldownMs
+        (await this.tryZCharge(now))
       ) {
-        this.lastZChargeAt = now;
-        this.lastAnySkillAt = now;
-        await this.castZChargeSkill(3.0);
-        await this.maybeChainMpPotion(Date.now());
         return;
       }
 
@@ -266,17 +272,60 @@ export class CombatEngine {
         return;
       }
 
-      if (
-        this.profile.petAttackKey &&
-        now - this.lastPetAt >= this.profile.petCooldownMs
-      ) {
-        this.lastPetAt = now;
-        await this.tapKey(this.profile.petAttackKey, KEY_TAP_DURATION_MS);
+      if (await this.tryPetAttack(now)) {
         return;
       }
     }
 
     await this.tapKey(this.profile.basicAttackKey, KEY_TAP_DURATION_MS);
+  }
+
+  private async tryBurst(
+    snapshot: GameStateSnapshot,
+    now: number,
+  ): Promise<boolean> {
+    await this.tryPetAttack(now);
+    const skill = this.pickReadySkill(now, 2.0);
+    if (!skill) {
+      return this.tryZCharge(now);
+    }
+    await this.tryCastHotkeySkill(skill, snapshot.skillCastSeq, now);
+    return true;
+  }
+
+  // Skill animations are not all matched by BUSY_ANIM_PATTERN, and without the
+  // global gap a second cast could be recorded as confirmed by the first one.
+  private isStillCasting(anim: string): boolean {
+    if (anim !== this.castAnim) {
+      this.castAnim = null;
+    }
+    return this.castAnim !== null;
+  }
+
+  private async tryPetAttack(now: number): Promise<boolean> {
+    if (
+      !this.profile.petAttackKey ||
+      now - this.lastPetAt < this.profile.petCooldownMs
+    ) {
+      return false;
+    }
+    this.lastPetAt = now;
+    await this.tapKey(this.profile.petAttackKey, KEY_TAP_DURATION_MS);
+    return true;
+  }
+
+  private async tryZCharge(now: number): Promise<boolean> {
+    if (
+      !this.profile.allowZChargeSkill ||
+      now - this.lastZChargeAt < this.profile.zChargeCooldownMs
+    ) {
+      return false;
+    }
+    this.lastZChargeAt = now;
+    this.lastAnySkillAt = now;
+    await this.castZChargeSkill(3.0);
+    await this.maybeChainMpPotion(Date.now());
+    return true;
   }
 
   private async maybeJumpOverBlocker(
@@ -356,9 +405,13 @@ export class CombatEngine {
     seqBefore: number,
     now: number,
   ): Promise<void> {
+    const animBefore = this.sensor?.getSnapshot().player?.anim;
     await this.tapKey(skill.key, SKILL_TAP_DURATION_MS);
     await this.page.waitForTimeout(140);
 
+    const animAfter = this.sensor?.getSnapshot().player?.anim;
+    this.castAnim =
+      animAfter !== undefined && animAfter !== animBefore ? animAfter : null;
     const confirmed =
       !this.sensor || this.sensor.getSnapshot().skillCastSeq > seqBefore;
 
@@ -418,6 +471,10 @@ export class CombatEngine {
     }
 
     return null;
+  }
+
+  public async usePotionsIfNeeded(snapshot: GameStateSnapshot): Promise<void> {
+    await this.maybeUsePotions(snapshot, Date.now());
   }
 
   private async maybeUsePotions(

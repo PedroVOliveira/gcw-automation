@@ -163,6 +163,9 @@ const EXTINCTION_MAP_03: readonly Platform[] = [
 export const EXTINCTION_CONSTANTS = {
   // The cursed stone stands on every floor and does not hold it back.
   ignoredMonsterIds: new Set<number>([865]),
+  // Petrifies and then kills with any skill that lands: the fight must be short.
+  gadosenMonsterIds: new Set<number>([869, 876]),
+  petrifiedAnim: "common_stonecurse",
   platformsByStage: [
     EXTINCTION_MAP_01,
     EXTINCTION_MAP_02,
