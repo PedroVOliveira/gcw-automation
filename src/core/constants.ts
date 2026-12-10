@@ -10,6 +10,11 @@ export const VIEWPORT = {
   height: 720,
 } as const;
 
+export const GCSCREEN_LOGICAL_SIZE = {
+  width: 1366,
+  height: 768,
+} as const;
+
 const BASE_DATA_DIR = process.env.GCW_DATA_DIR
   ? path.resolve(process.env.GCW_DATA_DIR)
   : process.cwd();
@@ -71,11 +76,11 @@ export const BERKAS_CONSTANTS = {
   defaultChestKey: "Digit2",
   roomCharSwitchPoint: { x: 454, y: 128 },
   difficultyButtons: {
-    normal: { x: 941, y: 329, dif: 0 },
-    hard: { x: 989, y: 329, dif: 1 },
-    "very-hard": { x: 1037, y: 329, dif: 2 },
-    heroic: { x: 1085, y: 329, dif: 3 },
-    master: { x: 1133, y: 329, dif: 4 },
+    normal: { x: 1004, y: 372, gcscreenX: 1071, gcscreenY: 397, dif: 0 },
+    hard: { x: 1054, y: 372, gcscreenX: 1125, gcscreenY: 397, dif: 1 },
+    "very-hard": { x: 1105, y: 372, gcscreenX: 1179, gcscreenY: 397, dif: 2 },
+    heroic: { x: 1155, y: 372, gcscreenX: 1233, gcscreenY: 397, dif: 3 },
+    master: { x: 1206, y: 372, gcscreenX: 1287, gcscreenY: 397, dif: 4 },
   },
 } as const;
 

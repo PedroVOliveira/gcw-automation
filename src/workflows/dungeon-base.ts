@@ -1,13 +1,15 @@
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { CombatEngine } from "../core/combat-engine.js";
 import {
   BERKAS_CONSTANTS,
   DifficultyPreset,
   GAME_LOBBY_URL,
+  GCSCREEN_LOGICAL_SIZE,
   MAINTENANCE_CONSTANTS,
   ROOM_SLOT_CLOSE_POINTS_BY_CAPACITY,
   VIEWPORT,
   WORKFLOW_SUPPORTS_MASTER,
+  type LogicalPoint,
   type WorkflowName,
 } from "../core/constants.js";
 import type { WorkflowExecutionContext } from "../core/domain.js";
@@ -22,6 +24,8 @@ const SLOT_CLOSE_MAX_PASSES = 3;
 const SLOT_CLOSE_CONFIRM_TIMEOUT_MS = 1_200;
 const SLOT_CLOSE_POLL_INTERVAL_MS = 80;
 const SLOT_CLOSE_RETRY_DELAY_MS = 150;
+const DIFFICULTY_CHANGE_TIMEOUT_MS = 1_200;
+const DIFFICULTY_CHANGE_POLL_INTERVAL_MS = 60;
 
 export async function clickLogicalPoint(
   page: Page,
@@ -271,6 +275,20 @@ export async function prepareDungeonRoom(
 
 type FixedDifficultyKey = keyof typeof BERKAS_CONSTANTS.difficultyButtons;
 
+type DomDifficultyClickResult = "clicked" | "disabled" | "not-found";
+type DifficultySelectionResult = "selected" | "disabled" | "not-confirmed";
+
+const DIFFICULTY_DOM_SPEC: Record<
+  FixedDifficultyKey,
+  { readonly outerName: string; readonly innerName: string }
+> = {
+  normal: { outerName: "0", innerName: "CLASSIC" },
+  hard: { outerName: "1", innerName: "CLASSIC" },
+  "very-hard": { outerName: "2", innerName: "CLASSIC" },
+  heroic: { outerName: "3", innerName: "CHAMPION" },
+  master: { outerName: "3", innerName: "MASTER" },
+};
+
 const PROGRESSION_DESC_TO_MASTER: readonly FixedDifficultyKey[] = [
   "master",
   "heroic",
@@ -286,21 +304,196 @@ const PROGRESSION_DESC_TO_HEROIC: readonly FixedDifficultyKey[] = [
   "normal",
 ];
 
+async function clickGameScreenPoint(
+  page: Page,
+  gcscreenX: number,
+  gcscreenY: number,
+  fallbackViewportPoint: LogicalPoint,
+): Promise<void> {
+  const rect = await page
+    .evaluate(() => {
+      const surface =
+        document.querySelector(".gcscreen") ?? document.querySelector("canvas");
+      if (!surface) {
+        return null;
+      }
+      const box = surface.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) {
+        return null;
+      }
+      return {
+        left: box.left,
+        top: box.top,
+        width: box.width,
+        height: box.height,
+      };
+    })
+    .catch(() => null);
+
+  if (!rect) {
+    await clickLogicalPoint(
+      page,
+      fallbackViewportPoint.x,
+      fallbackViewportPoint.y,
+    );
+    return;
+  }
+
+  const u = gcscreenX / GCSCREEN_LOGICAL_SIZE.width;
+  const v = gcscreenY / GCSCREEN_LOGICAL_SIZE.height;
+  await page.mouse.click(rect.left + u * rect.width, rect.top + v * rect.height);
+}
+
+async function isDifficultyControlLocked(target: Locator): Promise<boolean> {
+  const ariaDisabled = await target
+    .getAttribute("aria-disabled")
+    .catch(() => null);
+  if (ariaDisabled === "true") {
+    return true;
+  }
+
+  const className = await target.getAttribute("class").catch(() => null);
+  if (className && /\blocked\b/.test(className)) {
+    return true;
+  }
+
+  const ancestorOrSelfLocked = await target
+    .evaluate((el) => {
+      const group = el.closest('div[data-name="group_difficulty_button_3"]');
+      let cur: Element | null = el;
+      while (cur && cur !== group) {
+        if (
+          cur.getAttribute("aria-disabled") === "true" ||
+          cur.classList.contains("locked")
+        ) {
+          return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    })
+    .catch(() => false);
+  if (ancestorOrSelfLocked) {
+    return true;
+  }
+
+  const closeGroup = target.locator('div[data-name="close_group"]').first();
+  if (await closeGroup.isVisible().catch(() => false)) {
+    return true;
+  }
+
+  return false;
+}
+
+async function tryClickDifficultyDom(
+  page: Page,
+  key: FixedDifficultyKey,
+): Promise<DomDifficultyClickResult> {
+  const spec = DIFFICULTY_DOM_SPEC[key];
+  const selectors = [
+    `div[data-name="room_scene_s6"] div[data-name="dungeon_panel"] div[data-name="group_difficulty_button_3"] > div[data-name="${spec.outerName}"] > div[data-name="${spec.innerName}"]`,
+    `div[data-name="room_scene_s6"] div[data-name="group_difficulty_button_3"] > div[data-name="${spec.outerName}"] > div[data-name="${spec.innerName}"]`,
+    `div[data-name="dungeon_panel"] div[data-name="group_difficulty_button_3"] > div[data-name="${spec.outerName}"] > div[data-name="${spec.innerName}"]`,
+  ];
+
+  for (const selector of selectors) {
+    const candidates = page.locator(selector);
+    const count = await candidates.count().catch(() => 0);
+    for (let i = 0; i < count; i += 1) {
+      const target = candidates.nth(i);
+      if (!(await target.isVisible().catch(() => false))) {
+        continue;
+      }
+      if (await isDifficultyControlLocked(target)) {
+        return "disabled";
+      }
+      try {
+        await target.click({ timeout: 1_500 });
+        return "clicked";
+      } catch {
+        return "not-found";
+      }
+    }
+  }
+
+  return "not-found";
+}
+
+async function waitForDifficultyChange(
+  ctx: WorkflowExecutionContext,
+  targetDif: number,
+  timeoutMs = DIFFICULTY_CHANGE_TIMEOUT_MS,
+  pollIntervalMs = DIFFICULTY_CHANGE_POLL_INTERVAL_MS,
+): Promise<boolean> {
+  return ctx.sensor.waitFor(
+    (snap) => (snap.room?.dif ?? -1) === targetDif,
+    timeoutMs,
+    ctx.isAborted,
+    pollIntervalMs,
+  );
+}
+
+async function selectSingleDifficulty(
+  ctx: WorkflowExecutionContext,
+  key: FixedDifficultyKey,
+  options: ConfigureRoomOptions = {},
+): Promise<DifficultySelectionResult> {
+  const { page } = ctx;
+  const target = BERKAS_CONSTANTS.difficultyButtons[key];
+  const timeoutMs =
+    options.difficultyConfirmTimeoutMs ?? DIFFICULTY_CHANGE_TIMEOUT_MS;
+  const pollIntervalMs =
+    options.difficultyPollIntervalMs ?? DIFFICULTY_CHANGE_POLL_INTERVAL_MS;
+
+  const domResult = await tryClickDifficultyDom(page, key);
+  if (domResult === "disabled") {
+    return "disabled";
+  }
+
+  if (domResult === "not-found") {
+    await clickGameScreenPoint(
+      page,
+      target.gcscreenX,
+      target.gcscreenY,
+      target,
+    ).catch(() => {});
+  }
+
+  const confirmed = await waitForDifficultyChange(
+    ctx,
+    target.dif,
+    timeoutMs,
+    pollIntervalMs,
+  );
+  return confirmed ? "selected" : "not-confirmed";
+}
+
+function buildFallbackOrderFrom(
+  difficulty: FixedDifficultyKey,
+): readonly FixedDifficultyKey[] {
+  const startIndex = PROGRESSION_DESC_TO_MASTER.indexOf(difficulty);
+  if (startIndex < 0) {
+    return PROGRESSION_DESC_TO_HEROIC;
+  }
+  return PROGRESSION_DESC_TO_MASTER.slice(startIndex + 1);
+}
+
 async function dismissNoticeModalIfPresent(
   ctx: WorkflowExecutionContext,
   forceKeyDismiss = false,
 ): Promise<boolean> {
   const { page } = ctx;
-  const confirmBtn = page
-    .locator("button, div.gw, [role='button']", {
-      hasText: /Confirm|Confirmar|OK/i,
-    })
-    .last();
-
-  if (await confirmBtn.isVisible().catch(() => false)) {
-    await confirmBtn.click().catch(() => {});
-    await page.waitForTimeout(280);
-    return true;
+  const confirmButtons = page.locator("button, div.gw, [role='button']", {
+    hasText: /Confirm|Confirmar|OK/i,
+  });
+  const confirmCount = await confirmButtons.count().catch(() => 0);
+  for (let i = confirmCount - 1; i >= 0; i -= 1) {
+    const confirmBtn = confirmButtons.nth(i);
+    if (await confirmBtn.isVisible().catch(() => false)) {
+      await confirmBtn.click().catch(() => {});
+      await page.waitForTimeout(280);
+      return true;
+    }
   }
 
   const hasNoticeText = await page
@@ -326,10 +519,14 @@ async function selectProgressiveDifficulty(
   ctx: WorkflowExecutionContext,
   label: string,
   candidates: readonly FixedDifficultyKey[],
+  options: ConfigureRoomOptions = {},
 ): Promise<void> {
-  const { page, sensor, isAborted } = ctx;
-  const maxDesiredDif =
-    BERKAS_CONSTANTS.difficultyButtons[candidates[0] ?? "heroic"].dif;
+  const { sensor, isAborted } = ctx;
+  if (candidates.length === 0) {
+    return;
+  }
+  const firstCandidate = candidates[0] ?? "heroic";
+  const maxDesiredDif = BERKAS_CONSTANTS.difficultyButtons[firstCandidate].dif;
   if ((sensor.getSnapshot().room?.dif ?? 0) === maxDesiredDif) {
     return;
   }
@@ -345,17 +542,15 @@ async function selectProgressiveDifficulty(
     }
 
     await dismissNoticeModalIfPresent(ctx);
-    await clickLogicalPoint(page, target.x, target.y).catch(() => {});
-    await page.waitForTimeout(400);
-
-    if ((sensor.getSnapshot().room?.dif ?? -1) === target.dif) {
+    const result = await selectSingleDifficulty(ctx, key, options);
+    if (result === "selected") {
       console.log(
         `[${label}] Progressao automatica: selecionada maior dificuldade liberada ("${key}").`,
       );
       return;
     }
 
-    await dismissNoticeModalIfPresent(ctx, true);
+    await dismissNoticeModalIfPresent(ctx, result === "not-confirmed");
   }
 }
 
@@ -568,12 +763,18 @@ export async function closeExtraRoomSlots(
   return true;
 }
 
+export interface ConfigureRoomOptions {
+  readonly difficultyConfirmTimeoutMs?: number;
+  readonly difficultyPollIntervalMs?: number;
+}
+
 export async function configureRoomBeforeStart(
   ctx: WorkflowExecutionContext,
   label: string,
   workflowName?: WorkflowName,
+  options: ConfigureRoomOptions = {},
 ): Promise<void> {
-  const { page, sensor, isAborted } = ctx;
+  const { sensor, isAborted } = ctx;
   const difficulty = workflowName
     ? normalizeDifficultyForWorkflow(ctx.difficulty, workflowName)
     : ctx.difficulty;
@@ -585,12 +786,22 @@ export async function configureRoomBeforeStart(
   await closeExtraRoomSlots(ctx, label);
 
   if (difficulty === DifficultyPreset.AutoMaster) {
-    await selectProgressiveDifficulty(ctx, label, PROGRESSION_DESC_TO_MASTER);
+    await selectProgressiveDifficulty(
+      ctx,
+      label,
+      PROGRESSION_DESC_TO_MASTER,
+      options,
+    );
     return;
   }
 
   if (difficulty === DifficultyPreset.AutoHeroic) {
-    await selectProgressiveDifficulty(ctx, label, PROGRESSION_DESC_TO_HEROIC);
+    await selectProgressiveDifficulty(
+      ctx,
+      label,
+      PROGRESSION_DESC_TO_HEROIC,
+      options,
+    );
     return;
   }
 
@@ -598,19 +809,19 @@ export async function configureRoomBeforeStart(
   const currentDif = sensor.getSnapshot().room?.dif;
   if (currentDif !== targetDiff.dif && !isAborted()) {
     console.log(`[${label}] Selecionando dificuldade "${difficulty}"...`);
-    await clickLogicalPoint(page, targetDiff.x, targetDiff.y).catch(() => {});
-    await page.waitForTimeout(450);
+    const result = await selectSingleDifficulty(ctx, difficulty, options);
 
-    if ((sensor.getSnapshot().room?.dif ?? -1) !== targetDiff.dif) {
-      await dismissNoticeModalIfPresent(ctx, true);
+    if (result !== "selected") {
+      await dismissNoticeModalIfPresent(ctx, result === "not-confirmed");
       console.log(
-        `[${label}] Dificuldade "${difficulty}" nao liberada para este boneco! Ativando progressao automatica...`,
+        `[${label}] Dificuldade "${difficulty}" nao liberada para este Character! Ativando progressao automatica...`,
       );
-      const fallbackOrder =
-        difficulty === DifficultyPreset.Master
-          ? PROGRESSION_DESC_TO_MASTER
-          : PROGRESSION_DESC_TO_HEROIC;
-      await selectProgressiveDifficulty(ctx, label, fallbackOrder);
+      await selectProgressiveDifficulty(
+        ctx,
+        label,
+        buildFallbackOrderFrom(difficulty),
+        options,
+      );
     }
   }
 }

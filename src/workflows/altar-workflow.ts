@@ -54,7 +54,7 @@ export class AltarWorkflow implements Workflow {
     combat.resetCooldowns();
 
     try {
-      await configureRoomBeforeStart(ctx, LABEL);
+      await configureRoomBeforeStart(ctx, LABEL, this.name);
       console.log(`[${LABEL}] Iniciando partida na sala...`);
       await startMatchFromRoom(ctx, LABEL);
       console.log(`[${LABEL}] Limpando stages ate o boss...`);
