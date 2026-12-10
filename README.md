@@ -29,6 +29,19 @@ pnpm dist:linux  # gera .AppImage em release/
 
 O app usa automaticamente **Google Chrome ou Microsoft Edge já instalados na máquina** em perfil isolado (sem tocar no perfil pessoal e sem precisar rodar `playwright install`).
 
+### Primeira abertura no macOS
+
+O `.dmg` publicado nas Releases é **somente para Apple Silicon** (arm64); não há build para Mac com Intel.
+
+O app tem assinatura ad-hoc e não é notarizado pela Apple, então o macOS bloqueia a primeira abertura. Para liberar:
+
+1. Abra o `.dmg` e arraste o **GCW Automation** para a pasta Aplicativos.
+2. Abra o app. No aviso de que a Apple não pôde verificá-lo, feche sem mover para o Lixo.
+3. Vá em **Ajustes do Sistema → Privacidade e Segurança**, role até **Segurança** e clique em **"Abrir Mesmo Assim"**. O botão fica disponível por cerca de uma hora após a tentativa de abrir.
+4. Confirme no aviso que reaparece e autentique com a senha do Mac.
+
+Depois disso, o app abre normalmente com duplo clique.
+
 ## 1. Painel Visual no Navegador (`pnpm ui`)
 
 Abre a tela pré-início com seleção de mapa, personagens, dificuldade, console ao vivo e galeria de diagnósticos (`artifacts/`):
