@@ -15,10 +15,15 @@ import {
   GameViewController,
   type GameViewAdapter,
 } from "./game-view-controller.js";
+import {
+  GAME_WS_BRIDGE_CHANNEL,
+  GAME_WS_BRIDGE_SCRIPT,
+} from "./game-ws-bridge.js";
 import type { StageRect } from "./stage-layout.js";
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "preload.cjs");
+const GAME_PRELOAD_PATH = path.join(CURRENT_DIR, "game-preload.cjs");
 const GAME_SESSION_PARTITION = "persist:gcw-game";
 
 const REQUESTED_CDP_PORT = resolveCdpPortSwitch(process.env.GCW_CDP_PORT);
@@ -169,6 +174,7 @@ async function createMainWindow(): Promise<void> {
   gameView = new WebContentsView({
     webPreferences: {
       partition: GAME_SESSION_PARTITION,
+      preload: GAME_PRELOAD_PATH,
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -203,6 +209,10 @@ async function createMainWindow(): Promise<void> {
     mainWindow = null;
   });
 }
+
+ipcMain.on(GAME_WS_BRIDGE_CHANNEL, (event) => {
+  event.returnValue = GAME_WS_BRIDGE_SCRIPT;
+});
 
 app.whenReady().then(() => {
   void createMainWindow();

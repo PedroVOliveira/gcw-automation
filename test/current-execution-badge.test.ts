@@ -178,6 +178,8 @@ function createBadgeTestHarness() {
     } as unknown as Page;
     const fakeContext = {} as BrowserContext;
     const fakeSensor = {
+      syncExistingState: async () => {},
+      getSnapshot: () => ({ isInMatch: false }),
       isMaintenanceOrUpdateActive: async () => false,
     } as unknown as StateSensor;
     return {

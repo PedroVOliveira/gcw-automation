@@ -705,8 +705,8 @@ describe("Ticket 01: Difficulty selection across Electron 1280x720 and external 
       const source = await fs.readFile(path.resolve(process.cwd(), file), "utf-8");
       assert.match(
         source,
-        /configureRoomBeforeStart\(\s*ctx\s*,\s*LABEL\s*,\s*this\.name\s*\)/,
-        `Expected ${file} to forward this.name to configureRoomBeforeStart`,
+        /prepareAndStartMatchIfNeeded\(\s*ctx\s*,\s*LABEL\s*,\s*this\.name\s*\)/,
+        `Expected ${file} to forward this.name to the room configuration`,
       );
     }
 

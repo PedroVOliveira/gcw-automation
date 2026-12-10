@@ -102,6 +102,16 @@ export const DUNGEON_KEYS = {
   calnat: "cathal",
 } as const;
 
+export const DUNGEON_NAME_PATTERNS: ReadonlyArray<
+  readonly [dungeonKey: string, pattern: RegExp]
+> = [
+  [DUNGEON_KEYS.berkas, /Berkas/i],
+  [DUNGEON_KEYS.altar, /Altar|Ruina|Ruin/i],
+  [DUNGEON_KEYS.furnace, /Fornalha|Furnace|Crucible/i],
+  [DUNGEON_KEYS.trialForest, /Floresta do Desafio|Trial Forest/i],
+  [DUNGEON_KEYS.calnat, /Calnat|Cathal|Explos/i],
+];
+
 export const CALNAT_CONSTANTS = {
   ignoredMonsterIds: new Set<number>([2104, 2105]),
 } as const;
