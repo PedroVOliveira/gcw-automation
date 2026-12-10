@@ -1,4 +1,8 @@
 import {
+  normalizeAudioVolume,
+  type GameAudioState,
+} from "../core/game-audio.js";
+import {
   computeEmbeddedStageBounds,
   DEFAULT_LOGICAL_VIEWPORT,
   type EmbeddedStageLayout,
@@ -12,6 +16,8 @@ export interface GameViewAdapter {
   setVisible(visible: boolean): void;
   reload(): void;
   openDevTools(): void;
+  setAudioMuted?(muted: boolean): void;
+  setAudioVolume?(volume: number, muted: boolean): void;
 }
 
 export interface GameViewControllerOptions {
@@ -25,6 +31,8 @@ export class GameViewController {
   private readonly logicalViewport: LogicalViewport;
   private requestedVisible = true;
   private lastLayout: EmbeddedStageLayout | null = null;
+  private audioVolume = 100;
+  private audioMuted = false;
 
   constructor(view: GameViewAdapter, options: GameViewControllerOptions) {
     this.view = view;
@@ -60,6 +68,32 @@ export class GameViewController {
       return;
     }
     this.view.setZoomFactor(this.lastLayout.zoomFactor);
+  }
+
+  getAudioState(): GameAudioState {
+    return {
+      volume: this.audioVolume,
+      muted: this.audioMuted,
+    };
+  }
+
+  setAudio(audio: {
+    readonly volume?: number;
+    readonly muted?: boolean;
+  }): GameAudioState {
+    if (audio.volume !== undefined) {
+      this.audioVolume = normalizeAudioVolume(audio.volume);
+    }
+    if (audio.muted !== undefined) {
+      this.audioMuted = Boolean(audio.muted);
+    }
+    this.reapplyAudio();
+    return this.getAudioState();
+  }
+
+  reapplyAudio(): void {
+    this.view.setAudioMuted?.(this.audioMuted);
+    this.view.setAudioVolume?.(this.audioVolume, this.audioMuted);
   }
 
   reload(): void {

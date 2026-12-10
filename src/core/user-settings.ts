@@ -20,6 +20,8 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   infinite: false,
   stopOnFailure: false,
   tutorialSeen: false,
+  audioVolume: 100,
+  audioMuted: false,
 };
 
 const VALID_WORKFLOWS = new Set<string>(Object.values(WorkflowName));
@@ -129,6 +131,11 @@ function sanitizeStoredSettings(raw: unknown): UserSettings {
       ? raw.retries
       : DEFAULT_USER_SETTINGS.retries;
 
+  const audioVolume =
+    typeof raw.audioVolume === "number" && Number.isFinite(raw.audioVolume)
+      ? Math.min(100, Math.max(0, Math.round(raw.audioVolume)))
+      : DEFAULT_USER_SETTINGS.audioVolume;
+
   return {
     keybindings: sanitizeStoredKeybindings(raw.keybindings),
     workflow,
@@ -148,6 +155,11 @@ function sanitizeStoredSettings(raw: unknown): UserSettings {
       typeof raw.tutorialSeen === "boolean"
         ? raw.tutorialSeen
         : DEFAULT_USER_SETTINGS.tutorialSeen,
+    audioVolume,
+    audioMuted:
+      typeof raw.audioMuted === "boolean"
+        ? raw.audioMuted
+        : DEFAULT_USER_SETTINGS.audioMuted,
   };
 }
 
@@ -303,6 +315,26 @@ export function validateUserSettingsPatch(
     tutorialSeen = raw.tutorialSeen;
   }
 
+  let audioVolume = current.audioVolume;
+  if ("audioVolume" in raw && raw.audioVolume !== undefined) {
+    if (typeof raw.audioVolume !== "number" || !Number.isFinite(raw.audioVolume)) {
+      throw new UserSettingsValidationError(
+        "Campo 'audioVolume' deve ser um numero finito entre 0 e 100.",
+      );
+    }
+    audioVolume = Math.min(100, Math.max(0, Math.round(raw.audioVolume)));
+  }
+
+  let audioMuted = current.audioMuted;
+  if ("audioMuted" in raw && raw.audioMuted !== undefined) {
+    if (typeof raw.audioMuted !== "boolean") {
+      throw new UserSettingsValidationError(
+        "Campo 'audioMuted' deve ser booleano.",
+      );
+    }
+    audioMuted = raw.audioMuted;
+  }
+
   return {
     keybindings,
     workflow,
@@ -313,6 +345,8 @@ export function validateUserSettingsPatch(
     infinite,
     stopOnFailure,
     tutorialSeen,
+    audioVolume,
+    audioMuted,
   };
 }
 
