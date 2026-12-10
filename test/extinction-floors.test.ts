@@ -99,6 +99,8 @@ const DOUBLE_TAP_MS = 150;
 const JUMP_HEIGHT = 0.47;
 const APEX_SECONDS = 0.45;
 const GRAVITY = (2 * JUMP_HEIGHT) / APEX_SECONDS ** 2;
+// One row of the map: the game's walk follows footholds this far up or down.
+const STEP_HEIGHT = 0.05;
 const STEP_MS = 10;
 const HITS_TO_KILL = 3;
 const HIT_RANGE_X = 0.45;
@@ -116,6 +118,10 @@ interface TowerOptions {
   readonly diesAfterMs?: number;
   /** How long the game stays in a skill animation, ignoring other skills. */
   readonly skillAnimMs?: number;
+  /** The skills the character has MP for; every one of them by default. */
+  readonly castableKeys?: readonly string[];
+  /** A basic attack animation that starts as the first skill is pressed. */
+  readonly comboAnimOnFirstSkill?: string;
   readonly hp?: number;
   readonly petrifiedWindows?: ReadonlyArray<
     readonly [fromMs: number, toMs: number]
@@ -149,6 +155,7 @@ function createTower(options: TowerOptions = {}) {
   let skillAnim = "";
   let skillAnimUntil = 0;
   let skillCastSeq = 0;
+  let comboAnim = options.comboAnimOnFirstSkill;
   let elapsed = 0;
   let stage = options.startStage ?? 0;
   let x = 0;
@@ -207,8 +214,19 @@ function createTower(options: TowerOptions = {}) {
     if (direction !== 0) {
       facingRight = direction > 0;
     }
-    if (isGrounded && !floor().platforms.some((p) => p[0] === y && isOver(p))) {
-      isGrounded = false;
+    if (isGrounded) {
+      const under = [0, STEP_HEIGHT, -STEP_HEIGHT]
+        .map((rise) =>
+          floor().platforms.find(
+            (p) => Math.abs(p[0] - y - rise) < 1e-9 && isOver(p),
+          ),
+        )
+        .find((p) => p !== undefined);
+      if (under) {
+        y = under[0];
+      } else {
+        isGrounded = false;
+      }
     }
     if (!isGrounded) {
       const previousY = y;
@@ -270,7 +288,18 @@ function createTower(options: TowerOptions = {}) {
 
   const press = (key: string): void => {
     presses.push({ key, at: elapsed, x, y });
-    if (SKILL_KEYS.has(key) && elapsed >= skillAnimUntil) {
+    const isCastable = options.castableKeys?.includes(key) ?? true;
+    if (SKILL_KEYS.has(key) && comboAnim !== undefined) {
+      // The game ignores the skill, and the sensor counts the new animation.
+      skillAnim = comboAnim;
+      skillAnimUntil = elapsed + 400;
+      skillCastSeq += 1;
+      comboAnim = undefined;
+    } else if (
+      SKILL_KEYS.has(key) &&
+      isCastable &&
+      elapsed >= skillAnimUntil
+    ) {
       casts.push({ key, at: elapsed, x, y });
       skillAnim = `skill_elesis1_${key}`;
       skillAnimUntil = elapsed + (options.skillAnimMs ?? 0);
@@ -504,6 +533,32 @@ describe("Torre da Extincao: andares", () => {
     });
   }
 
+  for (const [map, platforms] of Object.entries({
+    "01": MAP_01,
+    "02": MAP_02,
+    "03": MAP_03,
+  }) as Array<[keyof typeof MAP_STAGES, readonly Platform[]]>) {
+    it(`no mapa ${map} chega de qualquer plataforma a qualquer outra`, async () => {
+      const middle = ([height, fromX, toX]: Platform): Point => ({
+        x: (fromX + toX) / 2,
+        y: height,
+      });
+      const stuck: string[] = [];
+
+      for (const from of platforms) {
+        for (const to of platforms.filter((p) => p !== from)) {
+          const tower = oneBossTower(map, middle(from), middle(to));
+          const result = await runTower(tower);
+          if (result.outcome !== RunOutcome.Victory) {
+            stuck.push(`[${from.join()}] -> [${to.join()}]`);
+          }
+        }
+      }
+
+      assert.deepEqual(stuck, []);
+    });
+  }
+
   it("espera a passagem automatica sem andar ate o portal anunciado", async () => {
     const floor = oneBossFloor({ x: 1, y: 0.3 }, { x: 1.4, y: 0.3 });
     const tower = createTower({ floors: [floor, floor] });
@@ -625,6 +680,63 @@ describe("Torre da Extincao: Gadosen", () => {
     const gap = second.at - first.at;
     assert.ok(gap <= skillAnimMs + BACK_TO_BACK_MS, `esperou ${gap}ms`);
   });
+
+  it("sem MP para skills, os ataques basicos continuam saindo", async () => {
+    const basicAttacks = async (bossId: number): Promise<number> => {
+      const tower = createTower({
+        floors: [standingBoss(bossId)],
+        castableKeys: [],
+        stopAfterMs: 30_000,
+      });
+      await runTower(tower);
+      return tower.presses.filter((p) => p.key === "KeyZ").length;
+    };
+
+    const againstGadosen = await basicAttacks(869);
+    const againstOtherBoss = await basicAttacks(867);
+
+    assert.ok(
+      againstGadosen >= 0.75 * againstOtherBoss,
+      `${againstGadosen} ataques no Gadosen, ${againstOtherBoss} no Kamiki`,
+    );
+  });
+
+  it("com MP so para a skill mais barata, ela ainda e usada", async () => {
+    const tower = createTower({
+      floors: [standingBoss(869)],
+      castableKeys: ["KeyS"],
+      stopAfterMs: OBSERVATION_MS,
+    });
+
+    await runTower(tower);
+
+    assert.equal(tower.casts[0]?.key, "KeyS");
+  });
+
+  // Animations seen in the recordings while only the basic attack was used.
+  for (const anim of [
+    "skill_elesis1_combo_a_1",
+    "skill_elesis1_combo_a_up_2_atk2",
+    "skill_elesis1_super_dash",
+    "skill_elesis1_jump_atk",
+    "elesis1_special4_combo_a",
+  ]) {
+    it(`a animacao ${anim} nao conta como skill lancada`, async () => {
+      const tower = createTower({
+        floors: [standingBoss(869)],
+        comboAnimOnFirstSkill: anim,
+        stopAfterMs: OBSERVATION_MS,
+      });
+
+      await runTower(tower);
+
+      assert.equal(tower.presses.find((p) => SKILL_KEYS.has(p.key))?.key, "KeyG");
+      assert.ok(
+        tower.casts.some((cast) => cast.key === "KeyG"),
+        "a skill perdida ficou em cooldown",
+      );
+    });
+  }
 
   it("usa pocao enquanto desce as plataformas ate ele", async () => {
     const tower = createTower({

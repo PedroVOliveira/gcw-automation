@@ -5,6 +5,9 @@ const JUMP_REACH_Y = 0.46;
 const SAME_LEVEL_Y = 0.12;
 const SURFACE_TOLERANCE_Y = 0.05;
 const LEDGE_MARGIN_X = 0.08;
+// One row of the game's maps: walking follows footholds this far up or down.
+const STEP_HEIGHT_Y = 0.05;
+const FLOAT_TOLERANCE = 1e-9;
 
 export type RouteStep =
   | { readonly kind: "arrived" }
@@ -22,6 +25,41 @@ interface Edge {
   readonly to: Platform;
   readonly kind: "jump" | "drop";
   readonly spans: readonly Span[];
+}
+
+/** Platforms a walking character moves between without jumping or dropping. */
+type Surface = ReadonlySet<Platform>;
+
+interface PendingSurface {
+  readonly surface: Surface;
+  readonly first: Edge | null;
+}
+
+function isStepApart(
+  [height, fromX, toX]: Platform,
+  [otherHeight, otherFromX, otherToX]: Platform,
+): boolean {
+  return (
+    Math.abs(height - otherHeight) <= STEP_HEIGHT_Y + FLOAT_TOLERANCE &&
+    fromX <= otherToX &&
+    otherFromX <= toX
+  );
+}
+
+function surfaceOf(
+  platforms: readonly Platform[],
+  platform: Platform,
+): Surface {
+  const surface = new Set<Platform>([platform]);
+  // A set also iterates over what is added during the loop.
+  for (const member of surface) {
+    for (const other of platforms) {
+      if (isStepApart(member, other)) {
+        surface.add(other);
+      }
+    }
+  }
+  return surface;
 }
 
 function platformUnder(
@@ -83,30 +121,50 @@ function nearestX(spans: readonly Span[], x: number): number {
     );
 }
 
+/** The jumps or drops from anywhere on `surface` that end up on `to`. */
+function edgeFromSurface(
+  platforms: readonly Platform[],
+  surface: Surface,
+  to: Platform,
+): Edge | null {
+  const edges = [...surface]
+    .map((from) => edgeBetween(platforms, from, to))
+    .filter((edge) => edge !== null);
+  const [edge] = edges;
+  if (!edge) {
+    return null;
+  }
+  const spans = edges
+    .filter((other) => other.kind === edge.kind)
+    .flatMap((other) => other.spans);
+  return { ...edge, spans };
+}
+
 /** First edge of the path with the fewest jumps and drops. */
 function firstEdge(
   platforms: readonly Platform[],
-  start: Platform,
+  start: Surface,
   goal: Platform,
 ): Edge | null {
-  const visited = new Set<Platform>([start]);
-  const queue: Array<{ platform: Platform; first: Edge | null }> = [
-    { platform: start, first: null },
-  ];
-  for (const { platform, first } of queue) {
+  const visited = new Set<Platform>(start);
+  const queue: PendingSurface[] = [{ surface: start, first: null }];
+  for (const { surface, first } of queue) {
     for (const next of platforms) {
       if (visited.has(next)) {
         continue;
       }
-      const edge = edgeBetween(platforms, platform, next);
+      const edge = edgeFromSurface(platforms, surface, next);
       if (!edge) {
         continue;
       }
-      if (next === goal) {
+      const reached = surfaceOf(platforms, next);
+      if (reached.has(goal)) {
         return first ?? edge;
       }
-      visited.add(next);
-      queue.push({ platform: next, first: first ?? edge });
+      for (const platform of reached) {
+        visited.add(platform);
+      }
+      queue.push({ surface: reached, first: first ?? edge });
     }
   }
   return null;
@@ -114,7 +172,7 @@ function firstEdge(
 
 /**
  * Next move towards a target on one-way platforms. "arrived" means the target
- * can be fought by walking: same platform, or level with it and within reach.
+ * can be fought by walking: same surface, or level with it and within reach.
  */
 export function nextRouteStep(
   platforms: readonly Platform[],
@@ -124,14 +182,18 @@ export function nextRouteStep(
 ): RouteStep {
   const start = platformUnder(platforms, from);
   const goal = platformUnder(platforms, target);
-  if (!start || !goal || start === goal) {
+  if (!start || !goal) {
+    return { kind: "arrived" };
+  }
+  const surface = surfaceOf(platforms, start);
+  if (surface.has(goal)) {
     return { kind: "arrived" };
   }
   const isLevel = Math.abs(goal[0] - start[0]) <= SAME_LEVEL_Y;
   if (isLevel && Math.abs(target.x - from.x) <= reachX) {
     return { kind: "arrived" };
   }
-  const edge = firstEdge(platforms, start, goal);
+  const edge = firstEdge(platforms, surface, goal);
   return edge
     ? { kind: edge.kind, takeoffX: nearestX(edge.spans, from.x) }
     : { kind: "arrived" };
