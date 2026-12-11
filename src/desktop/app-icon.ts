@@ -1,11 +1,17 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The build script copies build/icon.png next to the compiled module.
-export const APP_ICON_PATH = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "icon.png",
-);
+const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+// The build script copies the build/ images next to the compiled module.
+export const APP_ICON_PATH = path.join(CURRENT_DIR, "icon.png");
+
+// Electron picks up the @2x sibling by itself, and treats a name ending in
+// "Template" as a macOS template image.
+export function resolveTrayIconPath(platform: NodeJS.Platform): string {
+  const filename = platform === "darwin" ? "trayTemplate.png" : "tray.png";
+  return path.join(CURRENT_DIR, filename);
+}
 
 interface IconWindow {
   setIcon(iconPath: string): void;

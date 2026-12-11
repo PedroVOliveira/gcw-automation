@@ -12,7 +12,6 @@ import {
   GAME_LOBBY_URL,
   GAME_ORIGIN,
   KeymapPreset,
-  MINI_PAGE_PATH,
   PROJECT_PATHS,
   StopConditionKind,
   WORKFLOW_LABELS,
@@ -49,7 +48,6 @@ const UI_PORT = 4173;
 const UI_HOST = "127.0.0.1";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_HTML_PATH = path.join(CURRENT_DIR, "dashboard.html");
-const MINI_HTML_PATH = path.join(CURRENT_DIR, "mini.html");
 const CHARACTER_ASSETS_DIR = path.join(CURRENT_DIR, "assets", "characters");
 const CHARACTER_ASSET_PREFIX = "/assets/characters/";
 const CHARACTER_ASSET_FILENAME_PATTERN = /^[a-z0-9-]+\.png$/;
@@ -62,6 +60,12 @@ export type ControllerMode =
   | "paused"
   | "stopping"
   | "recording";
+
+export interface SessionState {
+  readonly mode: ControllerMode;
+  /** Null until the first session starts. */
+  readonly session: SessionSnapshot | null;
+}
 
 export interface SessionControlContext {
   readonly isAborted: () => boolean;
@@ -108,6 +112,8 @@ export interface UiServerOptions {
   readonly beforeBrowserConnect?: () => Promise<void>;
   readonly workflowOverride?: Workflow;
   readonly onSessionEnd?: (snapshot: SessionSnapshot) => void;
+  /** Called on every mode or session snapshot change. */
+  readonly onSessionChange?: (state: SessionState) => void;
   readonly runAutomation?: (
     request: UiAutomationRequest,
     control: SessionControlContext,
@@ -376,11 +382,13 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   const setMode = (nextMode: ControllerMode): void => {
     mode = nextMode;
     broadcast(buildStatusPayload(mode));
+    options.onSessionChange?.({ mode, session: sessionSnapshot });
   };
 
   const publishSession = (snapshot: SessionSnapshot): void => {
     sessionSnapshot = snapshot;
     broadcast({ kind: "session", session: snapshot });
+    options.onSessionChange?.({ mode, session: snapshot });
   };
 
   const resolvePauseWaiter = (action: RunBoundaryAction): void => {
@@ -824,13 +832,8 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
     const isDevMode = resolveIsDevMode(options);
 
-    if (
-      req.method === "GET" &&
-      (url.pathname === "/" || url.pathname === MINI_PAGE_PATH)
-    ) {
-      const htmlPath =
-        url.pathname === MINI_PAGE_PATH ? MINI_HTML_PATH : DASHBOARD_HTML_PATH;
-      const html = await fs.readFile(htmlPath, "utf-8");
+    if (req.method === "GET" && url.pathname === "/") {
+      const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(html);
       return;

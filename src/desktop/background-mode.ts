@@ -1,12 +1,14 @@
 import type { GameViewController } from "./game-view-controller.js";
 
-export interface BackgroundModeWindows {
-  openMiniWindow(): void;
-  closeMiniWindow(): void;
-  focusMiniWindow(): void;
+export interface BackgroundModeShell {
+  /** False where a tray icon would never be seen. */
+  hasTray(): boolean;
+  showTray(): void;
+  removeTray(): void;
   hidePanel(): void;
   /** Also restores and focuses the panel. */
   showPanel(): void;
+  minimizePanel(): void;
 }
 
 export type BackgroundModeAudio = Pick<
@@ -15,13 +17,13 @@ export type BackgroundModeAudio = Pick<
 >;
 
 export class BackgroundModeController {
-  private readonly windows: BackgroundModeWindows;
+  private readonly shell: BackgroundModeShell;
   private readonly audio: BackgroundModeAudio;
   /** Null while the mode is off. */
   private mutedBeforeEntering: boolean | null = null;
 
-  constructor(windows: BackgroundModeWindows, audio: BackgroundModeAudio) {
-    this.windows = windows;
+  constructor(shell: BackgroundModeShell, audio: BackgroundModeAudio) {
+    this.shell = shell;
     this.audio = audio;
   }
 
@@ -33,10 +35,16 @@ export class BackgroundModeController {
     if (this.isActive) {
       return;
     }
+    // Without a tray, hiding the panel would leave no way back to it.
+    if (!this.shell.hasTray()) {
+      this.shell.minimizePanel();
+      return;
+    }
+    // The icon comes first: if it fails, the panel is still on screen.
+    this.shell.showTray();
     this.mutedBeforeEntering = this.audio.getAudioState().muted;
     this.audio.setAudio({ muted: true });
-    this.windows.openMiniWindow();
-    this.windows.hidePanel();
+    this.shell.hidePanel();
   }
 
   exit(): void {
@@ -44,18 +52,18 @@ export class BackgroundModeController {
     if (wasMuted === null) {
       return;
     }
-    // Cleared first: closing the Mini Janela re-enters this method.
     this.mutedBeforeEntering = null;
     this.audio.setAudio({ muted: wasMuted });
-    this.windows.showPanel();
-    this.windows.closeMiniWindow();
+    this.shell.showPanel();
+    this.shell.removeTray();
   }
 
-  focusCurrentWindow(): void {
+  /** Leaves the mode if it is on, and brings the panel to the front. */
+  openPanel(): void {
     if (this.isActive) {
-      this.windows.focusMiniWindow();
+      this.exit();
       return;
     }
-    this.windows.showPanel();
+    this.shell.showPanel();
   }
 }

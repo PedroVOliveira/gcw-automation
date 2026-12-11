@@ -243,9 +243,6 @@ export enum WorkflowName {
   ClassQuest = "class-quest",
 }
 
-/** Route of the Mini Janela page on the UI server. */
-export const MINI_PAGE_PATH = "/mini";
-
 export const WORKFLOW_LABELS: Record<WorkflowName, string> = {
   [WorkflowName.Berkas]: "Covil de Berkas",
   [WorkflowName.Altar]: "Altar da Ruína",

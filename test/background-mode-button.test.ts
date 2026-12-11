@@ -29,7 +29,6 @@ const FAKE_DESKTOP_BRIDGE = `
     openGameDevTools() {},
     setGameAudio() {},
     enterBackgroundMode() { window.bridgeCalls.push("enter"); },
-    exitBackgroundMode() { window.bridgeCalls.push("exit"); },
   };
 `;
 
@@ -37,7 +36,7 @@ let browser: Browser;
 let dataDir = "";
 
 before(async () => {
-  dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-mini-"));
+  dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "gcw-button-"));
   await fs.writeFile(
     path.join(dataDir, "user-settings.json"),
     JSON.stringify({ tutorialSeen: true }),
@@ -134,80 +133,6 @@ describe("Modo Segundo Plano button in the panel", () => {
       await fetch(`${server.url}/api/stop`, { method: "POST" });
       await waitForText(page, "#statusText", "Ocioso");
       assert.equal(await button.isDisabled(), true);
-    } finally {
-      await page.close();
-      await server.close();
-    }
-  });
-});
-
-describe("Mini Janela", () => {
-  it("shows the session and pauses, resumes and stops it", async () => {
-    const { server, sessions } = await startServer();
-    await start(server);
-    const first = await sessions.nextRun();
-    const page = await openDesktopPage(`${server.url}/mini`);
-    const pause = page.locator("#pauseBtn");
-    try {
-      await waitForText(page, "#character", "Lass");
-      await waitForText(page, "#workflow", "Covil de Berkas");
-      await waitForText(page, "#state", "Executando");
-      await waitForText(page, "#run", "Run 1 de 2");
-
-      await pause.click();
-      await waitForText(page, "#state", "Pausando");
-      first.finish(VICTORY);
-      await waitForText(page, "#state", "Pausado");
-      await waitForText(page, "#victories", "1");
-      await waitForText(page, "#defeats", "0");
-      await waitForText(page, "#failures", "0");
-
-      await waitForText(page, "#pauseBtn", "Retomar");
-      await pause.click();
-      await sessions.nextRun();
-      await waitForText(page, "#run", "Run 2 de 2");
-
-      await page.locator("#stopBtn").click();
-      await waitForText(page, "#stopBtn", "Forçar parada agora");
-      assert.deepEqual(await bridgeCalls(page), []);
-      await page.locator("#stopBtn").click();
-      await waitForText(page, "#result", "Parada pelo usuário");
-    } finally {
-      await page.close();
-      await server.close();
-    }
-  });
-
-  it("goes back to the panel without stopping the automation", async () => {
-    const { server, sessions } = await startServer();
-    await start(server);
-    await sessions.nextRun();
-    const page = await openDesktopPage(`${server.url}/mini`);
-    try {
-      await waitForText(page, "#state", "Executando");
-      await page.locator("#backBtn").click();
-      assert.deepEqual(await bridgeCalls(page), ["exit"]);
-      await waitForText(page, "#state", "Executando");
-    } finally {
-      await page.close();
-      await server.close();
-    }
-  });
-
-  it("keeps the result on screen until it is clicked", async () => {
-    const { server, sessions } = await startServer();
-    await start(server);
-    const page = await openDesktopPage(`${server.url}/mini`);
-    try {
-      (await sessions.nextRun()).finish(VICTORY);
-      (await sessions.nextRun()).finish(VICTORY);
-      await waitForText(page, "#result", "Meta de runs concluída");
-      assert.equal(await page.locator("#pauseBtn").isHidden(), true);
-      assert.equal(await page.locator("#stopBtn").isHidden(), true);
-      assert.deepEqual(await bridgeCalls(page), []);
-
-      await page.locator("#result").click();
-      assert.deepEqual(await bridgeCalls(page), ["exit"]);
     } finally {
       await page.close();
       await server.close();

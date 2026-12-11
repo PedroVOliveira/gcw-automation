@@ -8,11 +8,10 @@ import {
   Notification,
   WebContentsView,
   type IpcMainEvent,
-  type WebContents,
 } from "electron";
 import { applyAppIcon } from "./app-icon.js";
 import { BackgroundModeController } from "./background-mode.js";
-import { createBackgroundWindows } from "./background-windows.js";
+import { createBackgroundShell } from "./background-shell.js";
 import {
   resolveCdpEndpoint,
   resolveCdpPortSwitch,
@@ -26,6 +25,7 @@ import {
   GAME_WS_BRIDGE_SCRIPT,
 } from "./game-ws-bridge.js";
 import { buildSessionNotification } from "./session-notification.js";
+import { createSessionCommandSender } from "./session-tray.js";
 import type { StageRect } from "./stage-layout.js";
 import {
   APP_WINDOW_BACKGROUND_COLOR,
@@ -59,7 +59,6 @@ const IPC_CHANNELS = {
   setGameAudio: "gcw:game-audio",
   getGameAudioInit: "gcw:game-audio-init",
   enterBackgroundMode: "gcw:enter-background-mode",
-  exitBackgroundMode: "gcw:exit-background-mode",
 } as const;
 
 let uiServerClose: (() => Promise<void>) | null = null;
@@ -67,6 +66,7 @@ let mainWindow: BrowserWindow | null = null;
 let gameView: WebContentsView | null = null;
 let gameViewController: GameViewController | null = null;
 let backgroundMode: BackgroundModeController | null = null;
+let backgroundShell: ReturnType<typeof createBackgroundShell> | null = null;
 // Held so the click handler survives garbage collection.
 let sessionNotification: Notification | null = null;
 
@@ -77,7 +77,7 @@ function notifySessionEnd(snapshot: SessionSnapshot): void {
   }
   sessionNotification = new Notification(content);
   sessionNotification.on("click", () => {
-    backgroundMode?.focusCurrentWindow();
+    backgroundMode?.openPanel();
   });
   sessionNotification.on("failed", (_event, error) => {
     console.warn(`Nao foi possivel exibir a notificacao: ${error}`);
@@ -216,7 +216,6 @@ function createWebContentsViewAdapter(
 function registerDesktopIpc(
   window: BrowserWindow,
   buildInitAudioScript: (volume: number, muted: boolean) => string,
-  isFromMiniWindow: (sender: WebContents) => boolean,
 ): () => void {
   const isFromMainWindow = (event: IpcMainEvent): boolean =>
     !window.isDestroyed() && event.sender === window.webContents;
@@ -288,15 +287,7 @@ function registerDesktopIpc(
     backgroundMode?.enter();
   };
 
-  const onExitBackgroundMode = (event: IpcMainEvent): void => {
-    if (!isFromMainWindow(event) && !isFromMiniWindow(event.sender)) {
-      return;
-    }
-    backgroundMode?.exit();
-  };
-
   ipcMain.on(IPC_CHANNELS.enterBackgroundMode, onEnterBackgroundMode);
-  ipcMain.on(IPC_CHANNELS.exitBackgroundMode, onExitBackgroundMode);
   ipcMain.on(IPC_CHANNELS.setStageBounds, onSetStageBounds);
   ipcMain.on(IPC_CHANNELS.setGameVisible, onSetGameVisible);
   ipcMain.on(IPC_CHANNELS.reloadGame, onReloadGame);
@@ -308,10 +299,6 @@ function registerDesktopIpc(
     ipcMain.removeListener(
       IPC_CHANNELS.enterBackgroundMode,
       onEnterBackgroundMode,
-    );
-    ipcMain.removeListener(
-      IPC_CHANNELS.exitBackgroundMode,
-      onExitBackgroundMode,
     );
     ipcMain.removeListener(IPC_CHANNELS.setStageBounds, onSetStageBounds);
     ipcMain.removeListener(IPC_CHANNELS.setGameVisible, onSetGameVisible);
@@ -333,7 +320,7 @@ async function createMainWindow(): Promise<void> {
 
   const [
     { startUiServer },
-    { GAME_LOBBY_URL, MINI_PAGE_PATH },
+    { GAME_LOBBY_URL },
     { loadUserSettings },
     { buildGameAudioInitScript, buildSetGameAudioScript },
   ] = await Promise.all([
@@ -345,6 +332,7 @@ async function createMainWindow(): Promise<void> {
   const initialSettings = await loadUserSettings(userDataDir);
   const server = await startUiServer(0, {
     onSessionEnd: notifySessionEnd,
+    onSessionChange: (state) => backgroundShell?.update(state),
     // An open DevTools target can stall Playwright's CDP connection.
     beforeBrowserConnect: async () => {
       if (await gameViewController?.closeDevTools()) {
@@ -407,19 +395,18 @@ async function createMainWindow(): Promise<void> {
   gameView.webContents.on("did-navigate", reapplyStageState);
   gameView.webContents.on("did-frame-finish-load", reapplyAudioOnly);
 
-  const backgroundWindows = createBackgroundWindows({
+  backgroundShell = createBackgroundShell({
     panel: mainWindow,
-    miniUrl: `${server.url}${MINI_PAGE_PATH}`,
-    preloadPath: PRELOAD_PATH,
-    onMiniClosed: () => backgroundMode?.exit(),
+    platform: process.platform,
+    send: createSessionCommandSender(server.url),
+    openPanel: () => backgroundMode?.openPanel(),
   });
   const unregisterIpc = registerDesktopIpc(
     mainWindow,
     buildGameAudioInitScript,
-    backgroundWindows.isFromMiniWindow,
   );
   backgroundMode = new BackgroundModeController(
-    backgroundWindows,
+    backgroundShell,
     gameViewController,
   );
 
@@ -431,7 +418,8 @@ async function createMainWindow(): Promise<void> {
 
   mainWindow.on("closed", () => {
     unregisterIpc();
-    backgroundWindows.destroy();
+    backgroundShell?.destroy();
+    backgroundShell = null;
     backgroundMode = null;
     gameViewController = null;
     gameView = null;

@@ -314,7 +314,7 @@ describe("How a session ends", () => {
   }
 });
 
-describe("Session snapshot for the Mini Janela", () => {
+describe("Session snapshot for the tray menu", () => {
   it("tells a late client who is running, which run it is on and the tallies", async () => {
     const harness = createHarness();
     try {

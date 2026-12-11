@@ -2,32 +2,35 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   BackgroundModeController,
-  type BackgroundModeWindows,
+  type BackgroundModeShell,
 } from "../src/desktop/background-mode.js";
 import {
   GameViewController,
   type GameViewAdapter,
 } from "../src/desktop/game-view-controller.js";
 
-function createFakeDesktop(options: { readonly muted: boolean }) {
-  const screen = { panel: true, mini: false, focused: "panel" };
+function createFakeDesktop(options: {
+  readonly muted: boolean;
+  readonly hasTray?: boolean;
+}) {
+  const screen = { panel: "visible", tray: false };
   const game = { muted: false };
-  const windows: BackgroundModeWindows = {
-    openMiniWindow: () => {
-      screen.mini = true;
+  const shell: BackgroundModeShell = {
+    hasTray: () => options.hasTray ?? true,
+    showTray: () => {
+      screen.tray = true;
     },
-    closeMiniWindow: () => {
-      screen.mini = false;
+    removeTray: () => {
+      screen.tray = false;
     },
     hidePanel: () => {
-      screen.panel = false;
+      screen.panel = "hidden";
     },
     showPanel: () => {
-      screen.panel = true;
-      screen.focused = "panel";
+      screen.panel = "visible";
     },
-    focusMiniWindow: () => {
-      screen.focused = "mini";
+    minimizePanel: () => {
+      screen.panel = "minimized";
     },
   };
   const gameView = new GameViewController(
@@ -43,19 +46,19 @@ function createFakeDesktop(options: { readonly muted: boolean }) {
     screen,
     game,
     gameView,
-    controller: new BackgroundModeController(windows, gameView),
+    controller: new BackgroundModeController(shell, gameView),
   };
 }
 
 describe("Modo Segundo Plano", () => {
-  it("swaps the panel for the Mini Janela and back", () => {
+  it("swaps the panel for the tray icon and back", () => {
     const { screen, controller } = createFakeDesktop({ muted: false });
 
     controller.enter();
-    assert.deepEqual([screen.panel, screen.mini], [false, true]);
+    assert.deepEqual(screen, { panel: "hidden", tray: true });
 
-    controller.exit();
-    assert.deepEqual([screen.panel, screen.mini], [true, false]);
+    controller.openPanel();
+    assert.deepEqual(screen, { panel: "visible", tray: false });
   });
 
   it("silences the game and restores the previous audio on the way out", () => {
@@ -74,22 +77,33 @@ describe("Modo Segundo Plano", () => {
 
   it("does nothing when leaving a mode it is not in", () => {
     const { screen, game, controller } = createFakeDesktop({ muted: true });
-    screen.panel = false;
+    screen.panel = "hidden";
 
     controller.exit();
 
-    assert.equal(screen.panel, false);
+    assert.equal(screen.panel, "hidden");
     assert.equal(game.muted, true);
   });
 
-  it("focuses whichever window is current", () => {
+  it("brings a minimized panel back when asked to open it", () => {
     const { screen, controller } = createFakeDesktop({ muted: false });
+    screen.panel = "minimized";
 
-    controller.focusCurrentWindow();
-    assert.equal(screen.focused, "panel");
+    controller.openPanel();
+
+    assert.equal(screen.panel, "visible");
+  });
+
+  it("only minimizes where there is no tray to come back from", () => {
+    const { screen, game, controller } = createFakeDesktop({
+      muted: false,
+      hasTray: false,
+    });
 
     controller.enter();
-    controller.focusCurrentWindow();
-    assert.equal(screen.focused, "mini");
+
+    assert.deepEqual(screen, { panel: "minimized", tray: false });
+    assert.equal(controller.isActive, false);
+    assert.equal(game.muted, false);
   });
 });

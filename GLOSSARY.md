@@ -41,5 +41,5 @@ As preferências persistidas do usuário no aplicativo, reunindo `Keybindings`, 
 _Avoid_: Config avulsa, cache, state do painel
 
 **Modo Segundo Plano**:
-Estado em que a automação segue rodando enquanto o usuário faz outras tarefas, acompanhada por uma **Mini Janela** flutuante com o status e os controles essenciais no lugar do painel completo.
+Estado em que a automação segue rodando enquanto o usuário faz outras tarefas, com o painel completo fora da vista e apenas o status e os controles essenciais ao alcance.
 _Avoid_: Modo minimizado, background, modo oculto
