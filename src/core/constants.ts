@@ -81,7 +81,8 @@ export const BERKAS_CONSTANTS = {
   stageOneUpperBalconyMinY: 2.5,
   stageOneSpawnPlatformMinY: 4.9,
   stageTransitionTimeoutMs: 25_000,
-  matchStartTimeoutMs: 25_000,
+  // The game server has taken 39s to answer an asset on the loading screen.
+  matchStartTimeoutMs: 90_000,
   combatTimeoutMs: 420_000,
   postWinLobbyTimeoutMs: 35_000,
   startMatchKey: "F9",

@@ -131,6 +131,8 @@ interface TowerOptions {
   readonly castableKeys?: readonly string[];
   /** A basic attack animation that starts as the first skill is pressed. */
   readonly comboAnimOnFirstSkill?: string;
+  /** What the character plays between skills once the one on G transforms it. */
+  readonly transformedAnim?: string;
   readonly hp?: number;
   readonly petrifiedWindows?: ReadonlyArray<
     readonly [fromMs: number, toMs: number]
@@ -165,6 +167,7 @@ function createTower(options: TowerOptions = {}) {
   let skillAnimUntil = 0;
   let skillCastSeq = 0;
   let comboAnim = options.comboAnimOnFirstSkill;
+  let isTransformed = false;
   let elapsed = 0;
   let stage = options.startStage ?? 0;
   let x = 0;
@@ -318,6 +321,7 @@ function createTower(options: TowerOptions = {}) {
       skillAnim = `skill_elesis1_${key}`;
       skillAnimUntil = elapsed + (options.skillAnimMs ?? 0);
       skillCastSeq += 1;
+      isTransformed ||= key === "KeyG" && options.transformedAnim !== undefined;
     }
     if (isDead() && elapsed >= (options.diesAfterMs ?? 0) + REACTION_MS) {
       pressedAfterDeath.push(key);
@@ -401,7 +405,10 @@ function createTower(options: TowerOptions = {}) {
     if (isPetrified) {
       return "common_stonecurse";
     }
-    return elapsed < skillAnimUntil ? skillAnim : "elesis_wait";
+    if (elapsed < skillAnimUntil) {
+      return skillAnim;
+    }
+    return (isTransformed && options.transformedAnim) || "elesis_wait";
   };
 
   const snapshot = () => ({
@@ -759,6 +766,26 @@ describe("Torre da Extincao: Gadosen", () => {
       );
     });
   }
+
+  // Seen in the real game: after the skill on G only the basic attack came out.
+  it("segue usando skills e pet com o personagem transformado", async () => {
+    const tower = createTower({
+      floors: [standingBoss(869)],
+      transformedAnim: "elesis1_special4_combo_a",
+      stopAfterMs: 20_000,
+    });
+
+    await runTower(tower);
+
+    const transformedAt = tower.casts.find((c) => c.key === "KeyG")?.at;
+    assert.ok(transformedAt !== undefined, "a skill do G nao saiu");
+    const after = new Set(
+      tower.presses.filter((p) => p.at > transformedAt).map((p) => p.key),
+    );
+    for (const key of ["KeyA", "KeyS", "KeyD", "ShiftLeft"]) {
+      assert.ok(after.has(key), `${key} ficou travada`);
+    }
+  });
 
   it("usa pocao enquanto desce as plataformas ate ele", async () => {
     const tower = createTower({
