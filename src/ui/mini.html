@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GCW Mini Janela</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        padding: 14px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: #0b1921;
+        color: #eef5fa;
+        line-height: 1.4;
+        user-select: none;
+      }
+      [hidden] { display: none !important; }
+      h1 { margin: 0; font-size: 17px; }
+      .muted { color: #9cb7c7; font-size: 12px; }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 8px;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      .tallies {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin-top: 10px;
+        text-align: center;
+      }
+      .tallies div {
+        padding: 6px 0;
+        border: 1px solid #294c5c;
+        border-radius: 7px;
+        background: #132a36;
+      }
+      .tallies strong { display: block; font-size: 18px; }
+      .actions { display: flex; gap: 8px; margin-top: 10px; }
+      button {
+        flex: 1;
+        padding: 8px;
+        border-radius: 7px;
+        border: 1px solid #3b697d;
+        background: #1c3d4d;
+        color: #e6f2f8;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.5; cursor: default; }
+      #result {
+        display: block;
+        width: 100%;
+        margin-top: 10px;
+        border-color: #f8d354;
+        color: #ffe89a;
+        font-size: 14px;
+      }
+      #backBtn { width: 100%; margin-top: 8px; }
+    </style>
+  </head>
+  <body>
+    <h1 id="character">—</h1>
+    <div id="workflow" class="muted">—</div>
+    <div class="row">
+      <span id="state" role="status">Ocioso</span>
+      <span id="run">—</span>
+    </div>
+    <div class="tallies">
+      <div><strong id="victories">0</strong><span class="muted">Vitórias</span></div>
+      <div><strong id="defeats">0</strong><span class="muted">Derrotas</span></div>
+      <div><strong id="failures">0</strong><span class="muted">Falhas</span></div>
+    </div>
+    <button id="result" type="button" hidden>
+      <span id="resultText"></span>
+      <br />
+      <span class="muted">Clique para voltar ao painel</span>
+    </button>
+    <div class="actions">
+      <button id="pauseBtn" type="button" disabled>Pausar</button>
+      <button id="stopBtn" type="button" disabled>Parar</button>
+    </div>
+    <button id="backBtn" type="button">Voltar ao painel</button>
+
+    <script>
+      const STATE_LABELS = {
+        idle: "Ocioso",
+        running: "Executando",
+        pausing: "Pausando após esta run...",
+        paused: "Pausado",
+        stopping: "Parando após esta run...",
+      };
+      const RESULT_LABELS = {
+        "goal-reached": "Meta de runs concluída",
+        "stopped-on-its-own": "A automação parou sozinha",
+        "stopped-by-user": "Parada pelo usuário",
+        "server-maintenance": "Parada por manutenção do servidor",
+      };
+
+      const byId = (id) => document.getElementById(id);
+      const pauseBtn = byId("pauseBtn");
+      const stopBtn = byId("stopBtn");
+      const resultBtn = byId("result");
+      let mode = "idle";
+      let session = null;
+
+      function renderRun() {
+        if (!session || session.currentRun === null) {
+          return "—";
+        }
+        return session.targetRuns === null
+          ? `Run ${session.currentRun} (infinito)`
+          : `Run ${session.currentRun} de ${session.targetRuns}`;
+      }
+
+      function render() {
+        const ended = Boolean(session && session.endReason);
+        if (session) {
+          byId("character").textContent = session.characterName;
+          byId("workflow").textContent = session.workflowLabel;
+          byId("victories").textContent = String(session.victories);
+          byId("defeats").textContent = String(session.defeats);
+          byId("failures").textContent = String(session.failures);
+        }
+        byId("run").textContent = renderRun();
+        byId("state").textContent = ended ? "Encerrado" : STATE_LABELS[mode] || "Ocioso";
+        resultBtn.hidden = !ended;
+        byId("resultText").textContent = ended ? RESULT_LABELS[session.endReason] : "";
+
+        pauseBtn.hidden = ended;
+        pauseBtn.disabled = mode !== "running" && mode !== "paused";
+        pauseBtn.textContent = mode === "paused" ? "Retomar" : "Pausar";
+        stopBtn.hidden = ended;
+        stopBtn.disabled = mode === "idle";
+        stopBtn.textContent = mode === "stopping" ? "Forçar parada agora" : "Parar";
+      }
+
+      const leave = () => window.gcwDesktop?.exitBackgroundMode();
+      byId("backBtn").onclick = leave;
+      resultBtn.onclick = leave;
+      pauseBtn.onclick = () =>
+        fetch(mode === "paused" ? "/api/resume" : "/api/pause", { method: "POST" });
+      stopBtn.onclick = () =>
+        fetch(mode === "stopping" ? "/api/force-stop" : "/api/stop", { method: "POST" });
+
+      new EventSource("/api/events").onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.kind === "status") {
+          mode = message.mode;
+          render();
+        }
+        if (message.kind === "session") {
+          session = message.session;
+          render();
+        }
+      };
+    </script>
+  </body>
+</html>

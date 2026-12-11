@@ -18,6 +18,8 @@ const IPC_CHANNELS = {
   reloadGame: "gcw:reload-game",
   openGameDevTools: "gcw:open-game-devtools",
   setGameAudio: "gcw:game-audio",
+  enterBackgroundMode: "gcw:enter-background-mode",
+  exitBackgroundMode: "gcw:exit-background-mode",
 } as const;
 
 contextBridge.exposeInMainWorld("gcwDesktop", {
@@ -54,5 +56,11 @@ contextBridge.exposeInMainWorld("gcwDesktop", {
       next.muted = payload.muted;
     }
     ipcRenderer.send(IPC_CHANNELS.setGameAudio, next);
+  },
+  enterBackgroundMode(): void {
+    ipcRenderer.send(IPC_CHANNELS.enterBackgroundMode);
+  },
+  exitBackgroundMode(): void {
+    ipcRenderer.send(IPC_CHANNELS.exitBackgroundMode);
   },
 });

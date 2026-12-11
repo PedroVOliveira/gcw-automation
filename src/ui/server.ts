@@ -14,6 +14,7 @@ import {
   KeymapPreset,
   PROJECT_PATHS,
   StopConditionKind,
+  WORKFLOW_LABELS,
   WorkflowName,
 } from "../core/constants.js";
 import {
@@ -23,6 +24,10 @@ import {
   type Workflow,
 } from "../core/domain.js";
 import { buildSetGameAudioScript } from "../core/game-audio.js";
+import type {
+  SessionEndReason,
+  SessionSnapshot,
+} from "../core/session-snapshot.js";
 import { StateSensor } from "../core/state-sensor.js";
 import {
   DEFAULT_USER_SETTINGS,
@@ -35,12 +40,14 @@ import {
   type RunBoundaryAction,
   type RunnerProgressEvent,
 } from "../core/workflow-runner.js";
+import { resolveCharacter } from "../characters/registry.js";
 import { SessionRecorder } from "../recorder/session-recorder.js";
 
 const UI_PORT = 4173;
 const UI_HOST = "127.0.0.1";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_HTML_PATH = path.join(CURRENT_DIR, "dashboard.html");
+const MINI_HTML_PATH = path.join(CURRENT_DIR, "mini.html");
 const CHARACTER_ASSETS_DIR = path.join(CURRENT_DIR, "assets", "characters");
 const CHARACTER_ASSET_PREFIX = "/assets/characters/";
 const CHARACTER_ASSET_FILENAME_PATTERN = /^[a-z0-9-]+\.png$/;
@@ -97,6 +104,7 @@ export interface UiServerOptions {
   /** Runs before Playwright connects to the game browser. */
   readonly beforeBrowserConnect?: () => Promise<void>;
   readonly workflowOverride?: Workflow;
+  readonly onSessionEnd?: (snapshot: SessionSnapshot) => void;
   readonly runAutomation?: (
     request: UiAutomationRequest,
     control: SessionControlContext,
@@ -146,6 +154,50 @@ function resolveSelectedCharacterId(body: StartRequestBody): string | null {
   const candidate = body.characterId ?? body.characters?.[0];
   const trimmed = candidate?.trim();
   return trimmed ? trimmed : null;
+}
+
+async function isServerInMaintenance(sensor: StateSensor): Promise<boolean> {
+  try {
+    return await sensor.isMaintenanceOrUpdateActive();
+  } catch {
+    return false;
+  }
+}
+
+function resolveTargetRuns(request: UiAutomationRequest): number | null {
+  return request.infinite ? null : Math.max(1, request.maxRuns);
+}
+
+function describeTarget(
+  request: UiAutomationRequest,
+): Pick<SessionSnapshot, "characterName" | "workflowLabel" | "targetRuns"> {
+  let characterName = request.characterId;
+  try {
+    characterName = resolveCharacter(
+      request.characterId,
+      request.keybindings,
+    ).displayName;
+  } catch {
+    // An unknown Character fails the session later, with its own message.
+  }
+  return {
+    characterName,
+    workflowLabel: WORKFLOW_LABELS[request.workflow] ?? request.workflow,
+    targetRuns: resolveTargetRuns(request),
+  };
+}
+
+function createSessionSnapshot(
+  request: UiAutomationRequest,
+): SessionSnapshot {
+  return {
+    ...describeTarget(request),
+    currentRun: null,
+    victories: 0,
+    defeats: 0,
+    failures: 0,
+    endReason: null,
+  };
 }
 
 function resolveIsDevMode(options?: UiServerOptions): boolean {
@@ -288,6 +340,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   let executionPhase: "idle" | "preparing" | "in-run" = "idle";
   const abortListeners = new Set<() => void>();
   let stopRecordingCallback: (() => Promise<void>) | null = null;
+  let sessionSnapshot: SessionSnapshot | null = null;
+  let goalReached = false;
+  let maintenanceDetected = false;
 
   const isCurrentlyInMatch = (): boolean => {
     if (activeSensor && typeof activeSensor.getSnapshot === "function") {
@@ -320,6 +375,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
   const setMode = (nextMode: ControllerMode): void => {
     mode = nextMode;
     broadcast(buildStatusPayload(mode));
+  };
+
+  const publishSession = (snapshot: SessionSnapshot): void => {
+    sessionSnapshot = snapshot;
+    broadcast({ kind: "session", session: snapshot });
   };
 
   const resolvePauseWaiter = (action: RunBoundaryAction): void => {
@@ -366,6 +426,15 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     },
     emitProgress: (event: RunnerProgressEvent) => {
       broadcast({ kind: "progress", ...event });
+      if (sessionSnapshot) {
+        publishSession({
+          ...sessionSnapshot,
+          currentRun: event.runIndex ?? sessionSnapshot.currentRun,
+          victories: event.victories,
+          defeats: event.defeats,
+          failures: event.failures,
+        });
+      }
     },
   };
 
@@ -503,6 +572,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         }
 
         if (pendingConfig === null) {
+          const targetRuns = resolveTargetRuns(currentRequest);
+          goalReached =
+            targetRuns !== null && completedRunsForTarget >= targetRuns;
           break;
         }
 
@@ -532,6 +604,13 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
         }
 
         activeConfig = nextRequest;
+        if (sessionSnapshot) {
+          publishSession(
+            targetChanged
+              ? createSessionSnapshot(nextRequest)
+              : { ...sessionSnapshot, ...describeTarget(nextRequest) },
+          );
+        }
         broadcast({
           kind: "config",
           pending: false,
@@ -547,6 +626,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           console.log(
             `Meta de ${nextRequest.maxRuns} runs ja atingida para o alvo atual. Encerrando sessao.`,
           );
+          goalReached = true;
           break;
         }
 
@@ -570,6 +650,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
         currentRequest = nextRequest;
       }
+      maintenanceDetected = await isServerInMaintenance(session.sensor);
+    } catch (error: unknown) {
+      maintenanceDetected = await isServerInMaintenance(session.sensor);
+      throw error;
     } finally {
       if (autoRecorder) {
         const meta = await autoRecorder.stop();
@@ -585,6 +669,22 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     }
   }
 
+  const endSession = (): void => {
+    if (!sessionSnapshot) {
+      return;
+    }
+    let endReason: SessionEndReason = "stopped-on-its-own";
+    if (aborted || stopAfterRunRequested) {
+      endReason = "stopped-by-user";
+    } else if (goalReached) {
+      endReason = "goal-reached";
+    } else if (maintenanceDetected) {
+      endReason = "server-maintenance";
+    }
+    publishSession({ ...sessionSnapshot, endReason });
+    options.onSessionEnd?.(sessionSnapshot);
+  };
+
   async function startAutomation(
     request: UiAutomationRequest,
     runner: (
@@ -599,6 +699,9 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     activeConfig = request;
     pendingConfig = null;
     executionPhase = "preparing";
+    goalReached = false;
+    maintenanceDetected = false;
+    publishSession(createSessionSnapshot(request));
     setMode("running");
     broadcast({
       kind: "config",
@@ -614,6 +717,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`Erro na execucao: ${message}`);
     } finally {
+      endSession();
       aborted = false;
       stopAfterRunRequested = false;
       pauseRequested = false;
@@ -712,8 +816,13 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     const url = new URL(req.url ?? "/", `http://${UI_HOST}:${UI_PORT}`);
     const isDevMode = resolveIsDevMode(options);
 
-    if (req.method === "GET" && url.pathname === "/") {
-      const html = await fs.readFile(DASHBOARD_HTML_PATH, "utf-8");
+    if (
+      req.method === "GET" &&
+      (url.pathname === "/" || url.pathname === "/mini")
+    ) {
+      const htmlPath =
+        url.pathname === "/mini" ? MINI_HTML_PATH : DASHBOARD_HTML_PATH;
+      const html = await fs.readFile(htmlPath, "utf-8");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(html);
       return;
@@ -785,6 +894,11 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
       });
       sseClients.add(res);
       res.write(`data: ${JSON.stringify(buildStatusPayload(mode))}\n\n`);
+      if (sessionSnapshot) {
+        res.write(
+          `data: ${JSON.stringify({ kind: "session", session: sessionSnapshot })}\n\n`,
+        );
+      }
       req.on("close", () => {
         sseClients.delete(res);
       });
