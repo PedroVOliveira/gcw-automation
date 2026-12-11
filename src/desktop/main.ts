@@ -11,7 +11,10 @@ import {
 } from "electron";
 import { applyAppIcon } from "./app-icon.js";
 import { BackgroundModeController } from "./background-mode.js";
-import { createBackgroundShell } from "./background-shell.js";
+import {
+  createBackgroundShell,
+  type BackgroundShell,
+} from "./background-shell.js";
 import {
   resolveCdpEndpoint,
   resolveCdpPortSwitch,
@@ -24,6 +27,7 @@ import {
   GAME_WS_BRIDGE_CHANNEL,
   GAME_WS_BRIDGE_SCRIPT,
 } from "./game-ws-bridge.js";
+import { createRelaunchGuard } from "./relaunch-guard.js";
 import { buildSessionNotification } from "./session-notification.js";
 import { createSessionCommandSender } from "./session-tray.js";
 import type { StageRect } from "./stage-layout.js";
@@ -66,9 +70,13 @@ let mainWindow: BrowserWindow | null = null;
 let gameView: WebContentsView | null = null;
 let gameViewController: GameViewController | null = null;
 let backgroundMode: BackgroundModeController | null = null;
-let backgroundShell: ReturnType<typeof createBackgroundShell> | null = null;
+let backgroundShell: BackgroundShell | null = null;
 // Held so the click handler survives garbage collection.
 let sessionNotification: Notification | null = null;
+
+const relaunchGuard = createRelaunchGuard(app, () => {
+  backgroundMode?.openPanel();
+});
 
 function notifySessionEnd(snapshot: SessionSnapshot): void {
   const content = buildSessionNotification(snapshot);
@@ -398,6 +406,7 @@ async function createMainWindow(): Promise<void> {
   backgroundShell = createBackgroundShell({
     panel: mainWindow,
     platform: process.platform,
+    relaunchGuard,
     send: createSessionCommandSender(server.url),
     openPanel: () => backgroundMode?.openPanel(),
   });
@@ -432,6 +441,11 @@ ipcMain.on(GAME_WS_BRIDGE_CHANNEL, (event) => {
 });
 
 app.whenReady().then(() => {
+  // Claimed only once ready: releasing the lock earlier is not safe.
+  if (!relaunchGuard.claimLaunch()) {
+    app.quit();
+    return;
+  }
   applyAppIcon(app, process.platform);
   // Windows drops notifications from apps without an AppUserModelID.
   if (process.platform === "win32") {

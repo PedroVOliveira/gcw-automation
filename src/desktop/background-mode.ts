@@ -16,11 +16,14 @@ export type BackgroundModeAudio = Pick<
   "getAudioState" | "setAudio"
 >;
 
+const TRAY_HOST_CHECK_INTERVAL_MS = 5_000;
+
 export class BackgroundModeController {
   private readonly shell: BackgroundModeShell;
   private readonly audio: BackgroundModeAudio;
   /** Null while the mode is off. */
   private mutedBeforeEntering: boolean | null = null;
+  private trayHostCheck: ReturnType<typeof setInterval> | undefined;
 
   constructor(shell: BackgroundModeShell, audio: BackgroundModeAudio) {
     this.shell = shell;
@@ -45,6 +48,12 @@ export class BackgroundModeController {
     this.mutedBeforeEntering = this.audio.getAudioState().muted;
     this.audio.setAudio({ muted: true });
     this.shell.hidePanel();
+    // A Linux tray host can go away while the panel is hidden behind its icon.
+    this.trayHostCheck = setInterval(() => {
+      if (!this.shell.hasTray()) {
+        this.exit();
+      }
+    }, TRAY_HOST_CHECK_INTERVAL_MS);
   }
 
   exit(): void {
@@ -53,6 +62,7 @@ export class BackgroundModeController {
       return;
     }
     this.mutedBeforeEntering = null;
+    clearInterval(this.trayHostCheck);
     this.audio.setAudio({ muted: wasMuted });
     this.shell.showPanel();
     this.shell.removeTray();

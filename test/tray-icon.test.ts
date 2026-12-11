@@ -7,6 +7,14 @@ import { resolveTrayIconPath } from "../src/desktop/app-icon.js";
 
 const PNG_SIGNATURE_BYTES = 8;
 const PNG_CHUNK_OVERHEAD_BYTES = 12;
+const PNG_CHUNK_TYPE_OFFSET = 4;
+const PNG_CHUNK_DATA_OFFSET = 8;
+// IHDR fields, counted from the start of the file.
+const PNG_WIDTH_OFFSET = 16;
+const PNG_HEIGHT_OFFSET = 20;
+const PNG_BIT_DEPTH_OFFSET = 24;
+const PNG_COLOR_TYPE_OFFSET = 25;
+const PNG_BIT_DEPTH = 8;
 const PNG_COLOR_TYPE_RGBA = 6;
 const RGBA_CHANNELS = 4;
 const BASE_SIZE = 16;
@@ -20,16 +28,18 @@ function paeth(left: number, up: number, upLeft: number): number {
 
 /** Decodes the 8-bit, non-interlaced RGBA PNGs the tray ships. */
 function readRgba(png: Buffer) {
-  assert.equal(png[24], 8, "bit depth");
-  assert.equal(png[25], PNG_COLOR_TYPE_RGBA, "color type");
-  const width = png.readUInt32BE(16);
-  const height = png.readUInt32BE(20);
+  assert.equal(png[PNG_BIT_DEPTH_OFFSET], PNG_BIT_DEPTH, "bit depth");
+  assert.equal(png[PNG_COLOR_TYPE_OFFSET], PNG_COLOR_TYPE_RGBA, "color type");
+  const width = png.readUInt32BE(PNG_WIDTH_OFFSET);
+  const height = png.readUInt32BE(PNG_HEIGHT_OFFSET);
   const data: Buffer[] = [];
   let offset = PNG_SIGNATURE_BYTES;
   while (offset < png.length) {
     const length = png.readUInt32BE(offset);
-    if (png.toString("ascii", offset + 4, offset + 8) === "IDAT") {
-      data.push(png.subarray(offset + 8, offset + 8 + length));
+    const dataStart = offset + PNG_CHUNK_DATA_OFFSET;
+    const type = png.toString("ascii", offset + PNG_CHUNK_TYPE_OFFSET, dataStart);
+    if (type === "IDAT") {
+      data.push(png.subarray(dataStart, dataStart + length));
     }
     offset += PNG_CHUNK_OVERHEAD_BYTES + length;
   }

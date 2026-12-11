@@ -77,8 +77,13 @@ export function createSessionTray<Menu>(
       render();
     },
     remove(): void {
-      icon?.destroy();
+      const removed = icon;
+      if (!removed) {
+        return;
+      }
       icon = null;
+      // "Abrir painel" removes the icon from inside its own native menu.
+      setImmediate(() => removed.destroy());
     },
     update(next: SessionState): void {
       state = next;

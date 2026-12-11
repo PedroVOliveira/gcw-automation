@@ -229,7 +229,12 @@ describe("Tray menu of the Modo Segundo Plano", () => {
       assert.equal(app.icons.length, 1);
 
       app.tray.remove();
-      assert.equal(app.icon().destroyed, true);
+      // Destroying it inside its own menu click would tear that menu down.
+      assert.equal(app.icon().destroyed, false);
+      await waitFor(
+        () => app.icon().destroyed,
+        () => "the icon was never destroyed",
+      );
 
       await fetch(`${app.server.url}/api/pause`, { method: "POST" });
       assert.equal(app.icons.length, 1);
