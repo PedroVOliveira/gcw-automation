@@ -243,6 +243,9 @@ export enum WorkflowName {
   ClassQuest = "class-quest",
 }
 
+/** Route of the Mini Janela page on the UI server. */
+export const MINI_PAGE_PATH = "/mini";
+
 export const WORKFLOW_LABELS: Record<WorkflowName, string> = {
   [WorkflowName.Berkas]: "Covil de Berkas",
   [WorkflowName.Altar]: "Altar da Ruína",
@@ -316,6 +319,9 @@ export const SENSITIVE_FIELD_PATTERNS: readonly RegExp[] = [
 export const MAINTENANCE_CONSTANTS = {
   textPattern:
     /server restarts in|server update|about to restart|temporarily unavailable|atualiza[cç][aã]o|manuten[cç][aã]o|maintenance|restarting|reiniciando|nova vers[aã]o|new version/i,
+  // Narrower than textPattern: matches an outage, not a notice that one is coming.
+  outagePattern:
+    /temporarily unavailable|under maintenance|server is (in maintenance|restarting)|em manuten[cç][aã]o|servidor (est[aá] )?reiniciando/i,
   countdownPattern: /restarts?\s+in\s+(\d{1,2}):(\d{2})/i,
   pollIntervalMs: 10_000,
   postCountdownBufferMs: 15_000,

@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // The build script copies build/icon.png next to the compiled module.
-const APP_ICON_PATH = path.join(
+export const APP_ICON_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "icon.png",
 );

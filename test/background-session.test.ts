@@ -226,34 +226,42 @@ describe("How a session ends", () => {
     }
   });
 
-  it("blames server maintenance for a fatal error during it", async () => {
-    let maintenance = false;
-    const harness = createHarness({
-      prepareRoom: async () => {
-        maintenance = true;
-        throw new Error("lobby is down");
-      },
-      isMaintenance: () => maintenance,
-    });
-    const events = await openEvents(harness.app);
-    try {
-      await post(harness.app, "/api/start", START_BODY);
-      await events.waitForIdle();
+  const outageScreens = [
+    "Server is under maintenance",
+    "Service temporarily unavailable",
+    "Servidor em manutenção, voltamos já",
+    "Server is restarting...",
+  ];
+  for (const screen of outageScreens) {
+    it(`blames server maintenance for a fatal error on "${screen}"`, async () => {
+      let pageText = "";
+      const harness = createHarness({
+        prepareRoom: async () => {
+          pageText = screen;
+          throw new Error("lobby is down");
+        },
+        pageText: () => pageText,
+      });
+      const events = await openEvents(harness.app);
+      try {
+        await post(harness.app, "/api/start", START_BODY);
+        await events.waitForIdle();
 
-      assert.equal(events.latestSession()?.endReason, "server-maintenance");
-    } finally {
-      await harness.app.close();
-    }
-  });
+        assert.equal(events.latestSession()?.endReason, "server-maintenance");
+      } finally {
+        await harness.app.close();
+      }
+    });
+  }
 
   it("blames server maintenance for failures during it", async () => {
-    let maintenance = false;
-    const harness = createHarness({ isMaintenance: () => maintenance });
+    let pageText = "";
+    const harness = createHarness({ pageText: () => pageText });
     const events = await openEvents(harness.app);
     try {
       await post(harness.app, "/api/start", START_BODY);
       const run = await harness.nextRun();
-      maintenance = true;
+      pageText = "Server is under maintenance";
       run.finish(DEFEAT);
       await events.waitForIdle();
 
@@ -262,6 +270,30 @@ describe("How a session ends", () => {
       await harness.app.close();
     }
   });
+
+  const workingPages = [
+    "Server restarts in 04:59",
+    "Server update about to restart, finish your match",
+    "Novidades: nova versão do evento e atualização das recompensas",
+  ];
+  for (const notice of workingPages) {
+    it(`still reports stopping on its own next to "${notice}"`, async () => {
+      let pageText = "";
+      const harness = createHarness({ pageText: () => pageText });
+      const events = await openEvents(harness.app);
+      try {
+        await post(harness.app, "/api/start", START_BODY);
+        const run = await harness.nextRun();
+        pageText = notice;
+        run.finish(DEFEAT);
+        await events.waitForIdle();
+
+        assert.equal(events.latestSession()?.endReason, "stopped-on-its-own");
+      } finally {
+        await harness.app.close();
+      }
+    });
+  }
 
   for (const stopPath of ["/api/stop", "/api/force-stop"]) {
     it(`reports a manual stop through ${stopPath}`, async () => {
@@ -303,6 +335,65 @@ describe("Session snapshot for the Mini Janela", () => {
         failures: 0,
         endReason: null,
       });
+    } finally {
+      await harness.app.close();
+    }
+  });
+});
+
+describe("Tallies across a hot config change", () => {
+  const tallies = (snapshot: SessionSnapshot | undefined) => [
+    snapshot?.currentRun,
+    snapshot?.targetRuns,
+    snapshot?.victories,
+    snapshot?.defeats,
+  ];
+
+  it("keeps them while the target is the same", async () => {
+    let preparedRooms = 0;
+    const harness = createHarness({
+      prepareRoom: async () => {
+        preparedRooms += 1;
+      },
+    });
+    const events = await openEvents(harness.app);
+    try {
+      await post(harness.app, "/api/start", {
+        ...START_BODY,
+        maxRuns: 5,
+        retries: 1,
+      });
+      (await harness.nextRun()).finish(DEFEAT);
+      const second = await harness.nextRun();
+      await post(harness.app, "/api/apply-config", { maxRuns: 10 });
+      second.finish(VICTORY);
+
+      const third = await harness.nextRun();
+      assert.deepEqual(tallies(events.latestSession()), [2, 10, 1, 1]);
+
+      const preparedBefore = preparedRooms;
+      await post(harness.app, "/api/apply-config", { maxRuns: 2 });
+      third.finish(VICTORY);
+      await events.waitForIdle();
+
+      assert.deepEqual(tallies(harness.ends[0]), [2, 2, 2, 1]);
+      assert.equal(preparedRooms, preparedBefore);
+    } finally {
+      await harness.app.close();
+    }
+  });
+
+  it("restarts them when the Character changes", async () => {
+    const harness = createHarness();
+    const events = await openEvents(harness.app);
+    try {
+      await post(harness.app, "/api/start", START_BODY);
+      const first = await harness.nextRun();
+      await post(harness.app, "/api/apply-config", { characterId: "ryan" });
+      first.finish(VICTORY);
+      await harness.nextRun();
+
+      assert.deepEqual(tallies(events.latestSession()), [1, 2, 0, 0]);
     } finally {
       await harness.app.close();
     }

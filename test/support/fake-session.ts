@@ -1,7 +1,7 @@
 import type { BrowserContext, Page } from "playwright";
 import { RunOutcome, WorkflowName } from "../../src/core/constants.js";
 import type { SingleRunResult, Workflow } from "../../src/core/domain.js";
-import type { StateSensor } from "../../src/core/state-sensor.js";
+import { StateSensor } from "../../src/core/state-sensor.js";
 import type {
   AutomationBrowserSession,
   SessionControlContext,
@@ -13,11 +13,18 @@ export interface FakeRun {
 
 export interface FakeSessionOptions {
   readonly prepareRoom?: () => Promise<void>;
-  readonly isMaintenance?: () => boolean;
+  /** Visible text of the game page. */
+  readonly pageText?: () => string;
 }
 
 /** A Berkas session whose runs end only when the test says so. */
 export function createFakeSessions(options: FakeSessionOptions = {}) {
+  // A fresh sensor per question, so no earlier detection stays cached.
+  const readPage = (): StateSensor =>
+    new StateSensor({
+      isClosed: () => false,
+      evaluate: async () => options.pageText?.() ?? "",
+    } as unknown as Page);
   const queued: FakeRun[] = [];
   const waiters: Array<(run: FakeRun) => void> = [];
 
@@ -58,8 +65,9 @@ export function createFakeSessions(options: FakeSessionOptions = {}) {
       sensor: {
         syncExistingState: async () => {},
         getSnapshot: () => ({ isInMatch: false }),
-        isMaintenanceOrUpdateActive: async () =>
-          options.isMaintenance?.() ?? false,
+        isMaintenanceOrUpdateActive: () =>
+          readPage().isMaintenanceOrUpdateActive(),
+        isServerUnavailable: () => readPage().isServerUnavailable(),
       } as unknown as StateSensor,
       workflowOverride,
       close: async () => {},

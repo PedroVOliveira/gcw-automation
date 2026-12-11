@@ -8,6 +8,7 @@ import {
   Notification,
   WebContentsView,
   type IpcMainEvent,
+  type WebContents,
 } from "electron";
 import { applyAppIcon } from "./app-icon.js";
 import { BackgroundModeController } from "./background-mode.js";
@@ -26,6 +27,10 @@ import {
 } from "./game-ws-bridge.js";
 import { buildSessionNotification } from "./session-notification.js";
 import type { StageRect } from "./stage-layout.js";
+import {
+  APP_WINDOW_BACKGROUND_COLOR,
+  APP_WINDOW_TITLE,
+} from "./window-style.js";
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "preload.cjs");
@@ -211,6 +216,7 @@ function createWebContentsViewAdapter(
 function registerDesktopIpc(
   window: BrowserWindow,
   buildInitAudioScript: (volume: number, muted: boolean) => string,
+  isFromMiniWindow: (sender: WebContents) => boolean,
 ): () => void {
   const isFromMainWindow = (event: IpcMainEvent): boolean =>
     !window.isDestroyed() && event.sender === window.webContents;
@@ -282,9 +288,8 @@ function registerDesktopIpc(
     backgroundMode?.enter();
   };
 
-  // Sent by the Mini Janela, the only other window with this preload.
   const onExitBackgroundMode = (event: IpcMainEvent): void => {
-    if (isFromGameView(event)) {
+    if (!isFromMainWindow(event) && !isFromMiniWindow(event.sender)) {
       return;
     }
     backgroundMode?.exit();
@@ -328,7 +333,7 @@ async function createMainWindow(): Promise<void> {
 
   const [
     { startUiServer },
-    { GAME_LOBBY_URL },
+    { GAME_LOBBY_URL, MINI_PAGE_PATH },
     { loadUserSettings },
     { buildGameAudioInitScript, buildSetGameAudioScript },
   ] = await Promise.all([
@@ -355,8 +360,8 @@ async function createMainWindow(): Promise<void> {
     height: 840,
     minWidth: 960,
     minHeight: 640,
-    title: "GCW Automation",
-    backgroundColor: "#0b1921",
+    title: APP_WINDOW_TITLE,
+    backgroundColor: APP_WINDOW_BACKGROUND_COLOR,
     autoHideMenuBar: true,
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -402,14 +407,17 @@ async function createMainWindow(): Promise<void> {
   gameView.webContents.on("did-navigate", reapplyStageState);
   gameView.webContents.on("did-frame-finish-load", reapplyAudioOnly);
 
-  const unregisterIpc = registerDesktopIpc(mainWindow, buildGameAudioInitScript);
-
   const backgroundWindows = createBackgroundWindows({
     panel: mainWindow,
-    miniUrl: `${server.url}/mini`,
+    miniUrl: `${server.url}${MINI_PAGE_PATH}`,
     preloadPath: PRELOAD_PATH,
     onMiniClosed: () => backgroundMode?.exit(),
   });
+  const unregisterIpc = registerDesktopIpc(
+    mainWindow,
+    buildGameAudioInitScript,
+    backgroundWindows.isFromMiniWindow,
+  );
   backgroundMode = new BackgroundModeController(
     backgroundWindows,
     gameViewController,

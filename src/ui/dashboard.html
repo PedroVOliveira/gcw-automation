@@ -2212,11 +2212,7 @@
           headerPauseBtn.classList.toggle("resuming", mode === "paused");
         }
 
-        backgroundModeBtn.disabled = !(
-          mode === "running" ||
-          mode === "pausing" ||
-          mode === "paused"
-        );
+        backgroundModeBtn.disabled = !isActiveHotSwapMode(mode);
 
         const isStopping = mode === "stopping";
         stopBtn.textContent = isStopping ? "Forçar parada agora" : "Parar";

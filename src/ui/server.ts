@@ -12,6 +12,7 @@ import {
   GAME_LOBBY_URL,
   GAME_ORIGIN,
   KeymapPreset,
+  MINI_PAGE_PATH,
   PROJECT_PATHS,
   StopConditionKind,
   WORKFLOW_LABELS,
@@ -39,6 +40,7 @@ import {
   runExecutionPlanItem,
   type RunBoundaryAction,
   type RunnerProgressEvent,
+  type RunTallies,
 } from "../core/workflow-runner.js";
 import { resolveCharacter } from "../characters/registry.js";
 import { SessionRecorder } from "../recorder/session-recorder.js";
@@ -51,6 +53,7 @@ const MINI_HTML_PATH = path.join(CURRENT_DIR, "mini.html");
 const CHARACTER_ASSETS_DIR = path.join(CURRENT_DIR, "assets", "characters");
 const CHARACTER_ASSET_PREFIX = "/assets/characters/";
 const CHARACTER_ASSET_FILENAME_PATTERN = /^[a-z0-9-]+\.png$/;
+const NO_TALLIES: RunTallies = { victories: 0, defeats: 0, failures: 0 };
 
 export type ControllerMode =
   | "idle"
@@ -156,9 +159,9 @@ function resolveSelectedCharacterId(body: StartRequestBody): string | null {
   return trimmed ? trimmed : null;
 }
 
-async function isServerInMaintenance(sensor: StateSensor): Promise<boolean> {
+async function isServerDown(sensor: StateSensor): Promise<boolean> {
   try {
-    return await sensor.isMaintenanceOrUpdateActive();
+    return await sensor.isServerUnavailable();
   } catch {
     return false;
   }
@@ -193,9 +196,7 @@ function createSessionSnapshot(
   return {
     ...describeTarget(request),
     currentRun: null,
-    victories: 0,
-    defeats: 0,
-    failures: 0,
+    ...NO_TALLIES,
     endReason: null,
   };
 }
@@ -514,19 +515,19 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
     try {
       let currentRequest = request;
       let completedRunsForTarget = 0;
+      let talliesForTarget = NO_TALLIES;
       let skipInitialPrepareRoom = false;
 
       while (!aborted && !stopAfterRunRequested) {
         activeConfig = currentRequest;
+        const targetRuns = resolveTargetRuns(currentRequest);
         const item: ExecutionPlanItem = {
           characterId: currentRequest.characterId,
           workflow: currentRequest.workflow,
-          stopCondition: currentRequest.infinite
-            ? { kind: StopConditionKind.UntilDepleted }
-            : {
-                kind: StopConditionKind.MaxRuns,
-                maxRuns: Math.max(1, currentRequest.maxRuns),
-              },
+          stopCondition:
+            targetRuns === null
+              ? { kind: StopConditionKind.UntilDepleted }
+              : { kind: StopConditionKind.MaxRuns, maxRuns: targetRuns },
           maxRetries: currentRequest.stopOnFailure
             ? 0
             : Math.max(0, currentRequest.retries),
@@ -549,6 +550,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
             disableFailureArtifacts: !isDevMode,
             ...(workflowOverride !== undefined ? { workflowOverride } : {}),
             initialCompletedRuns: completedRunsForTarget,
+            initialTallies: talliesForTarget,
             skipInitialPrepareRoom,
             shouldStopAfterRun: control.shouldStopAfterRun,
             onRunBoundary: control.onRunBoundary,
@@ -566,13 +568,18 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
         const previousCompletedRunsForTarget = completedRunsForTarget;
         completedRunsForTarget = summary.completedRuns;
+        const previousTallies = talliesForTarget;
+        talliesForTarget = {
+          victories: summary.victories,
+          defeats: summary.defeats,
+          failures: summary.failures,
+        };
 
         if (aborted || stopAfterRunRequested) {
           break;
         }
 
         if (pendingConfig === null) {
-          const targetRuns = resolveTargetRuns(currentRequest);
           goalReached =
             targetRuns !== null && completedRunsForTarget >= targetRuns;
           break;
@@ -601,6 +608,7 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
         if (targetChanged) {
           completedRunsForTarget = 0;
+          talliesForTarget = NO_TALLIES;
         }
 
         activeConfig = nextRequest;
@@ -619,9 +627,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           config: nextRequest,
         });
 
+        const nextTargetRuns = resolveTargetRuns(nextRequest);
         if (
-          !nextRequest.infinite &&
-          completedRunsForTarget >= Math.max(1, nextRequest.maxRuns)
+          nextTargetRuns !== null &&
+          completedRunsForTarget >= nextTargetRuns
         ) {
           console.log(
             `Meta de ${nextRequest.maxRuns} runs ja atingida para o alvo atual. Encerrando sessao.`,
@@ -644,17 +653,16 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
           );
           const ranCompletedRun =
             summary.completedRuns > previousCompletedRunsForTarget;
-          skipInitialPrepareRoom =
-            ranCompletedRun && summary.defeats === 0 && summary.failures === 0;
+          const lostRun =
+            summary.defeats > previousTallies.defeats ||
+            summary.failures > previousTallies.failures;
+          skipInitialPrepareRoom = ranCompletedRun && !lostRun;
         }
 
         currentRequest = nextRequest;
       }
-      maintenanceDetected = await isServerInMaintenance(session.sensor);
-    } catch (error: unknown) {
-      maintenanceDetected = await isServerInMaintenance(session.sensor);
-      throw error;
     } finally {
+      maintenanceDetected = await isServerDown(session.sensor);
       if (autoRecorder) {
         const meta = await autoRecorder.stop();
         console.log(
@@ -818,10 +826,10 @@ export function createUiApp(options: UiServerOptions = {}): UiApp {
 
     if (
       req.method === "GET" &&
-      (url.pathname === "/" || url.pathname === "/mini")
+      (url.pathname === "/" || url.pathname === MINI_PAGE_PATH)
     ) {
       const htmlPath =
-        url.pathname === "/mini" ? MINI_HTML_PATH : DASHBOARD_HTML_PATH;
+        url.pathname === MINI_PAGE_PATH ? MINI_HTML_PATH : DASHBOARD_HTML_PATH;
       const html = await fs.readFile(htmlPath, "utf-8");
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(html);
