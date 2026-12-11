@@ -7,6 +7,7 @@ import {
   WebContentsView,
   type IpcMainEvent,
 } from "electron";
+import { applyAppIcon } from "./app-icon.js";
 import {
   resolveCdpEndpoint,
   resolveCdpPortSwitch,
@@ -367,6 +368,7 @@ ipcMain.on(GAME_WS_BRIDGE_CHANNEL, (event) => {
 });
 
 app.whenReady().then(() => {
+  applyAppIcon(app, process.platform);
   void createMainWindow();
 
   app.on("activate", () => {
