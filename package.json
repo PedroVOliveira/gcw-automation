@@ -1,6 +1,6 @@
 {
   "name": "gcw-automation",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Automacao E2E extensivel para o Grand Chase Web com painel desktop e CLI",
   "author": "GCW Automation",
   "private": true,

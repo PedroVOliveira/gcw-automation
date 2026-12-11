@@ -248,7 +248,12 @@ export class CombatEngine {
     }
     this.climbingSince = null;
 
-    const canUseSkills = allowSkills && !BUSY_ANIM_PATTERN.test(player.anim);
+    // A transformed character's basic attack is named after the special
+    // (elesis1_special4_combo_a) and must not pass for a skill in progress.
+    const isCasting =
+      BUSY_ANIM_PATTERN.test(player.anim) &&
+      !BASIC_ATTACK_ANIM_PATTERN.test(player.anim);
+    const canUseSkills = allowSkills && !isCasting;
     if (options?.isBurst) {
       if (canUseSkills && (await this.tryBurst(snapshot, player.anim, now))) {
         return;
