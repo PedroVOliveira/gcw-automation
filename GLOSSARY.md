@@ -39,3 +39,7 @@ _Avoid_: Atalhos, hotkeys, preset de teclas
 **UserSettings**:
 As preferências persistidas do usuário no aplicativo, reunindo `Keybindings`, preferências de áudio do jogo (volume e mudo), última configuração do painel e estado de exibição do tutorial.
 _Avoid_: Config avulsa, cache, state do painel
+
+**Modo Segundo Plano**:
+Estado em que a automação segue rodando enquanto o usuário faz outras tarefas, acompanhada por uma **Mini Janela** flutuante com o status e os controles essenciais no lugar do painel completo.
+_Avoid_: Modo minimizado, background, modo oculto
