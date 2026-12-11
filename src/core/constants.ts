@@ -243,6 +243,17 @@ export enum WorkflowName {
   ClassQuest = "class-quest",
 }
 
+export const WORKFLOW_LABELS: Record<WorkflowName, string> = {
+  [WorkflowName.Berkas]: "Covil de Berkas",
+  [WorkflowName.Altar]: "Altar da Ruína",
+  [WorkflowName.Furnace]: "Fornalha Infernal",
+  [WorkflowName.TrialForest]: "Floresta do Desafio",
+  [WorkflowName.Calnat]: "Grande Explosão de Calnat",
+  [WorkflowName.Extinction]: "Torre da Extinção",
+  [WorkflowName.Awakening]: "Missão do Despertar",
+  [WorkflowName.ClassQuest]: "Missão de Classe",
+};
+
 export const WORKFLOW_SUPPORTS_MASTER: Record<WorkflowName, boolean> = {
   [WorkflowName.Berkas]: true,
   [WorkflowName.Altar]: true,
