@@ -1238,6 +1238,16 @@
         >
           Pausar
         </button>
+        <button
+          id="backgroundModeBtn"
+          type="button"
+          class="btn-header"
+          title="Esconder o painel e acompanhar a automação por um ícone na barra de menus ou bandeja (se o sistema não tiver bandeja, o painel só é minimizado)"
+          disabled
+          hidden
+        >
+          Modo Segundo Plano
+        </button>
         <button id="tutorialBtn" type="button" class="btn-header">Como usar</button>
       </div>
     </header>
@@ -1670,6 +1680,11 @@
         window.gcwDesktop && window.gcwDesktop.isElectron
           ? window.gcwDesktop
           : null;
+      const backgroundModeBtn = document.getElementById("backgroundModeBtn");
+      if (desktopBridge) {
+        backgroundModeBtn.hidden = false;
+        backgroundModeBtn.onclick = () => desktopBridge.enterBackgroundMode();
+      }
       let stageBoundsRafId = null;
       let lastReportedGameVisible = null;
       const workflowSelect = document.getElementById("workflowSelect");
@@ -2196,6 +2211,8 @@
           headerPauseBtn.textContent = pauseBtn.textContent;
           headerPauseBtn.classList.toggle("resuming", mode === "paused");
         }
+
+        backgroundModeBtn.disabled = !isActiveHotSwapMode(mode);
 
         const isStopping = mode === "stopping";
         stopBtn.textContent = isStopping ? "Forçar parada agora" : "Parar";

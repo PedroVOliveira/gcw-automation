@@ -1,12 +1,20 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { SessionSnapshot } from "../core/session-snapshot.js";
 import {
   app,
   BrowserWindow,
   ipcMain,
+  Notification,
   WebContentsView,
   type IpcMainEvent,
 } from "electron";
+import { applyAppIcon } from "./app-icon.js";
+import { BackgroundModeController } from "./background-mode.js";
+import {
+  createBackgroundShell,
+  type BackgroundShell,
+} from "./background-shell.js";
 import {
   resolveCdpEndpoint,
   resolveCdpPortSwitch,
@@ -19,7 +27,14 @@ import {
   GAME_WS_BRIDGE_CHANNEL,
   GAME_WS_BRIDGE_SCRIPT,
 } from "./game-ws-bridge.js";
+import { createRelaunchGuard } from "./relaunch-guard.js";
+import { buildSessionNotification } from "./session-notification.js";
+import { createSessionCommandSender } from "./session-tray.js";
 import type { StageRect } from "./stage-layout.js";
+import {
+  APP_WINDOW_BACKGROUND_COLOR,
+  APP_WINDOW_TITLE,
+} from "./window-style.js";
 
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PRELOAD_PATH = path.join(CURRENT_DIR, "preload.cjs");
@@ -27,6 +42,8 @@ const GAME_PRELOAD_PATH = path.join(CURRENT_DIR, "game-preload.cjs");
 const GAME_SESSION_PARTITION = "persist:gcw-game";
 const DEVTOOLS_WINDOW_SIZE = { width: 1000, height: 700 } as const;
 const DEVTOOLS_CLOSE_TIMEOUT_MS = 2_000;
+// Matches appId in electron-builder.yml.
+const APP_USER_MODEL_ID = "com.gcw.automation";
 
 const REQUESTED_CDP_PORT = resolveCdpPortSwitch(process.env.GCW_CDP_PORT);
 app.commandLine.appendSwitch(
@@ -45,12 +62,36 @@ const IPC_CHANNELS = {
   openGameDevTools: "gcw:open-game-devtools",
   setGameAudio: "gcw:game-audio",
   getGameAudioInit: "gcw:game-audio-init",
+  enterBackgroundMode: "gcw:enter-background-mode",
 } as const;
 
 let uiServerClose: (() => Promise<void>) | null = null;
 let mainWindow: BrowserWindow | null = null;
 let gameView: WebContentsView | null = null;
 let gameViewController: GameViewController | null = null;
+let backgroundMode: BackgroundModeController | null = null;
+let backgroundShell: BackgroundShell | null = null;
+// Held so the click handler survives garbage collection.
+let sessionNotification: Notification | null = null;
+
+const relaunchGuard = createRelaunchGuard(app, () => {
+  backgroundMode?.openPanel();
+});
+
+function notifySessionEnd(snapshot: SessionSnapshot): void {
+  const content = buildSessionNotification(snapshot);
+  if (!content || !Notification.isSupported()) {
+    return;
+  }
+  sessionNotification = new Notification(content);
+  sessionNotification.on("click", () => {
+    backgroundMode?.openPanel();
+  });
+  sessionNotification.on("failed", (_event, error) => {
+    console.warn(`Nao foi possivel exibir a notificacao: ${error}`);
+  });
+  sessionNotification.show();
+}
 
 function isValidStageRect(value: unknown): value is StageRect {
   if (!value || typeof value !== "object") {
@@ -247,6 +288,14 @@ function registerDesktopIpc(
     event.returnValue = buildInitAudioScript(state.volume, state.muted);
   };
 
+  const onEnterBackgroundMode = (event: IpcMainEvent): void => {
+    if (!isFromMainWindow(event)) {
+      return;
+    }
+    backgroundMode?.enter();
+  };
+
+  ipcMain.on(IPC_CHANNELS.enterBackgroundMode, onEnterBackgroundMode);
   ipcMain.on(IPC_CHANNELS.setStageBounds, onSetStageBounds);
   ipcMain.on(IPC_CHANNELS.setGameVisible, onSetGameVisible);
   ipcMain.on(IPC_CHANNELS.reloadGame, onReloadGame);
@@ -255,6 +304,10 @@ function registerDesktopIpc(
   ipcMain.on(IPC_CHANNELS.getGameAudioInit, onGetGameAudioInit);
 
   return () => {
+    ipcMain.removeListener(
+      IPC_CHANNELS.enterBackgroundMode,
+      onEnterBackgroundMode,
+    );
     ipcMain.removeListener(IPC_CHANNELS.setStageBounds, onSetStageBounds);
     ipcMain.removeListener(IPC_CHANNELS.setGameVisible, onSetGameVisible);
     ipcMain.removeListener(IPC_CHANNELS.reloadGame, onReloadGame);
@@ -286,6 +339,8 @@ async function createMainWindow(): Promise<void> {
   ]);
   const initialSettings = await loadUserSettings(userDataDir);
   const server = await startUiServer(0, {
+    onSessionEnd: notifySessionEnd,
+    onSessionChange: (state) => backgroundShell?.update(state),
     // An open DevTools target can stall Playwright's CDP connection.
     beforeBrowserConnect: async () => {
       if (await gameViewController?.closeDevTools()) {
@@ -301,8 +356,8 @@ async function createMainWindow(): Promise<void> {
     height: 840,
     minWidth: 960,
     minHeight: 640,
-    title: "GCW Automation",
-    backgroundColor: "#0b1921",
+    title: APP_WINDOW_TITLE,
+    backgroundColor: APP_WINDOW_BACKGROUND_COLOR,
     autoHideMenuBar: true,
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -318,6 +373,8 @@ async function createMainWindow(): Promise<void> {
     webPreferences: {
       preload: GAME_PRELOAD_PATH,
       partition: GAME_SESSION_PARTITION,
+      // The game must keep its frame rate while minimized or hidden.
+      backgroundThrottling: false,
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -346,7 +403,21 @@ async function createMainWindow(): Promise<void> {
   gameView.webContents.on("did-navigate", reapplyStageState);
   gameView.webContents.on("did-frame-finish-load", reapplyAudioOnly);
 
-  const unregisterIpc = registerDesktopIpc(mainWindow, buildGameAudioInitScript);
+  backgroundShell = createBackgroundShell({
+    panel: mainWindow,
+    platform: process.platform,
+    relaunchGuard,
+    send: createSessionCommandSender(server.url),
+    openPanel: () => backgroundMode?.openPanel(),
+  });
+  const unregisterIpc = registerDesktopIpc(
+    mainWindow,
+    buildGameAudioInitScript,
+  );
+  backgroundMode = new BackgroundModeController(
+    backgroundShell,
+    gameViewController,
+  );
 
   void gameView.webContents.loadURL(GAME_LOBBY_URL).catch(() => {
     // Ignore navigation aborts if the window closes while loading.
@@ -356,6 +427,9 @@ async function createMainWindow(): Promise<void> {
 
   mainWindow.on("closed", () => {
     unregisterIpc();
+    backgroundShell?.destroy();
+    backgroundShell = null;
+    backgroundMode = null;
     gameViewController = null;
     gameView = null;
     mainWindow = null;
@@ -367,12 +441,24 @@ ipcMain.on(GAME_WS_BRIDGE_CHANNEL, (event) => {
 });
 
 app.whenReady().then(() => {
+  // Claimed only once ready: releasing the lock earlier is not safe.
+  if (!relaunchGuard.claimLaunch()) {
+    app.quit();
+    return;
+  }
+  applyAppIcon(app, process.platform);
+  // Windows drops notifications from apps without an AppUserModelID.
+  if (process.platform === "win32") {
+    app.setAppUserModelId(APP_USER_MODEL_ID);
+  }
   void createMainWindow();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       void createMainWindow();
+      return;
     }
+    backgroundMode?.exit();
   });
 });
 

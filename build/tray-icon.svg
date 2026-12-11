@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- One color version of icon.svg: black here, recolored per platform. -->
+  <defs>
+    <!-- keeps a gap between the sword and the gear, which share one color -->
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <g transform="translate(512 512) rotate(45)" fill="#000" stroke="#000" stroke-width="110" stroke-linejoin="round">
+        <path id="sword" d="M0 -660 L75 -540 L75 220 L200 220 L200 330 L55 330 L55 590 L-55 590 L-55 330 L-200 330 L-200 220 L-75 220 L-75 -540 Z"/>
+      </g>
+    </mask>
+  </defs>
+
+  <g mask="url(#gap)">
+    <g transform="translate(512 512)">
+      <circle r="310" fill="none" stroke="#000" stroke-width="140"/>
+      <g id="teeth" fill="#000">
+        <path d="M-105 -355 L-70 -490 L70 -490 L105 -355 Z" transform="rotate(0)"/>
+        <path d="M-105 -355 L-70 -490 L70 -490 L105 -355 Z" transform="rotate(90)"/>
+        <path d="M-105 -355 L-70 -490 L70 -490 L105 -355 Z" transform="rotate(180)"/>
+        <path d="M-105 -355 L-70 -490 L70 -490 L105 -355 Z" transform="rotate(270)"/>
+        <path d="M-105 -355 L-70 -490 L70 -490 L105 -355 Z" transform="rotate(135)"/>
+        <path d="M-105 -355 L-70 -490 L70 -490 L105 -355 Z" transform="rotate(315)"/>
+      </g>
+    </g>
+  </g>
+
+  <use href="#sword" transform="translate(512 512) rotate(45)" fill="#000"/>
+</svg>

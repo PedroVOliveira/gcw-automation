@@ -8,6 +8,7 @@ import { after, before, describe, it } from "node:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { updateUserSettings } from "../src/core/user-settings.js";
 import { createUiApp, type UiApp } from "../src/ui/server.js";
+import { APP_WINDOW_BACKGROUND_COLOR } from "../src/desktop/window-style.js";
 
 interface CapturedResponse {
   readonly status: number;
@@ -186,10 +187,7 @@ describe("Visual Ticket 03: Grand Chase petrol-blue theme & dynamic header title
   it("configures Electron BrowserWindow backgroundColor to #0b1921 in src/desktop/main.ts", async () => {
     const mainTsPath = path.resolve(process.cwd(), "src/desktop/main.ts");
     const source = await fs.readFile(mainTsPath, "utf-8");
-    assert.match(
-      source,
-      /backgroundColor:\s*["']#0b1921["']/i,
-      "Expected Electron BrowserWindow backgroundColor to be '#0b1921'",
-    );
+    assert.equal(APP_WINDOW_BACKGROUND_COLOR, "#0b1921");
+    assert.match(source, /backgroundColor:\s*APP_WINDOW_BACKGROUND_COLOR/);
   });
 });

@@ -45,12 +45,15 @@ async function dumpFailureArtifacts(
 
 export type RunBoundaryAction = "continue" | "stop" | "reconfigure";
 
+export type RunTallies = Pick<RunSummary, "victories" | "defeats" | "failures">;
+
 export interface RunnerCallbacks {
   readonly onEvent?: (event: RunnerProgressEvent) => void;
   readonly disablePerRunTracing?: boolean;
   readonly disableFailureArtifacts?: boolean;
   readonly workflowOverride?: Workflow;
   readonly initialCompletedRuns?: number;
+  readonly initialTallies?: RunTallies;
   readonly skipInitialPrepareRoom?: boolean;
   readonly shouldStopAfterRun?: () => boolean;
   readonly onRunBoundary?: () => Promise<RunBoundaryAction>;
@@ -139,9 +142,9 @@ export async function runExecutionPlanItem(
   );
 
   let completedRuns = Math.max(0, callbacks?.initialCompletedRuns ?? 0);
-  let victories = 0;
-  let defeats = 0;
-  let failures = 0;
+  let victories = callbacks?.initialTallies?.victories ?? 0;
+  let defeats = callbacks?.initialTallies?.defeats ?? 0;
+  let failures = callbacks?.initialTallies?.failures ?? 0;
   let consecutiveFailures = 0;
   await sensor.syncExistingState();
   let needsPrepareRoom =

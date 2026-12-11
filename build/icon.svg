@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="a-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5b3fc4"/>
+      <stop offset="1" stop-color="#1c1250"/>
+    </linearGradient>
+    <linearGradient id="a-gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe58a"/>
+      <stop offset="1" stop-color="#e8891c"/>
+    </linearGradient>
+    <clipPath id="a-clip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#a-bg)"/>
+  <g clip-path="url(#a-clip)" fill="#ffffff" opacity="0.07">
+    <path d="M512 512 L380 60 L520 60 Z M512 512 L860 170 L960 290 Z M512 512 L964 650 L900 800 Z M512 512 L640 964 L490 964 Z M512 512 L160 850 L60 730 Z M512 512 L60 370 L120 220 Z"/>
+  </g>
+
+  <!-- gear -->
+  <g transform="translate(512 512)">
+    <g fill="url(#a-gold)" stroke="#2a1250" stroke-width="16" stroke-linejoin="round">
+      <path id="a-gear" d="M-52 -308 L52 -308 L66 -245 A254 254 0 0 1 126.500 -220 L181 -255 L255 -181 L220 -126.500 A254 254 0 0 1 245 -66 L308 -52 L308 52 L245 66 A254 254 0 0 1 220 126.500 L255 181 L181 255 L126.500 220 A254 254 0 0 1 66 245 L52 308 L-52 308 L-66 245 A254 254 0 0 1 -126.500 220 L-181 255 L-255 181 L-220 126.500 A254 254 0 0 1 -245 66 L-308 52 L-308 -52 L-245 -66 A254 254 0 0 1 -220 -126.500 L-255 -181 L-181 -255 L-126.500 -220 A254 254 0 0 1 -66 -245 Z"/>
+    </g>
+    <circle r="178" fill="#2b1a6b" stroke="#2a1250" stroke-width="16"/>
+  </g>
+
+  <!-- sword -->
+  <g transform="translate(512 512) rotate(45)" stroke="#1b0d3d" stroke-width="20" stroke-linejoin="round">
+    <path d="M0 -420 L68 -320 L58 120 L-58 120 L-68 -320 Z" fill="#eefaff"/>
+    <path d="M0 -420 L68 -320 L58 120 L0 120 Z" fill="#86cdf2" stroke="none"/>
+    <path d="M0 -420 L68 -320 L58 120 L-58 120 L-68 -320 Z" fill="none"/>
+    <path d="M0 -300 L0 70" stroke="#3f8fd0" stroke-width="18" stroke-linecap="round" fill="none"/>
+    <rect x="-36" y="170" width="72" height="150" rx="18" fill="#c23a5e"/>
+    <path d="M-170 100 Q-90 128 0 108 Q90 128 170 100 Q166 178 100 184 L-100 184 Q-166 178 -170 100 Z" fill="url(#a-gold)"/>
+    <circle cy="346" r="46" fill="url(#a-gold)"/>
+    <path d="M0 112 L34 146 L0 180 L-34 146 Z" fill="#4ff0e0" stroke-width="12"/>
+  </g>
+</svg>

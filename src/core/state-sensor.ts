@@ -392,6 +392,21 @@ export class StateSensor {
     }
   }
 
+  /** Unlike a restart or update notice, this means the game cannot be played. */
+  public async isServerUnavailable(): Promise<boolean> {
+    if (this.page.isClosed()) {
+      return false;
+    }
+    try {
+      const visibleText = await this.page.evaluate(
+        () => (document.body?.innerText ?? "").slice(0, 4000),
+      );
+      return MAINTENANCE_CONSTANTS.outagePattern.test(visibleText);
+    } catch {
+      return false;
+    }
+  }
+
   public async waitFor(
     predicate: (snapshot: GameStateSnapshot) => boolean,
     timeoutMs: number,
